@@ -12,7 +12,6 @@ body = """
     ### {{ group | striptags | trim | upper_first }}
 {% for commit in commits %}
     - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
-        {% if commit.breaking %}[**breaking**] {% endif %}\
         {{ commit.message | upper_first }} ({{ commit.id | truncate(length=7, end="") }})\
 {% endfor %}
 {% endfor %}
@@ -27,27 +26,23 @@ filter_unconventional = true
 require_conventional = false
 split_commits = false
 commit_preprocessors = []
-# Keep a breaking commit even when a parser skips it, so `chore(deps)!` shows in
-# the notes as it does in the version bump.
+# Keep a breaking commit even when a parser skips it.
 protect_breaking_commits = true
 commit_parsers = [
-    { message = "^feat", group = "<!-- 0 -->Features" },
-    { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
-    { message = "^doc", group = "<!-- 3 -->Documentation" },
-    { message = "^perf", group = "<!-- 4 -->Performance" },
-    { message = "^refactor", group = "<!-- 2 -->Refactor" },
-    { message = "^style", group = "<!-- 5 -->Styling" },
-    { message = "^test", group = "<!-- 6 -->Testing" },
+    # The bump PR's own commit.
     { message = "^chore\\(release\\): prepare for", skip = true },
-    # A breaking dependency move ships in the notes; any other is skipped.
-    { message = "^chore\\(deps.*\\)!", group = "<!-- 7 -->Miscellaneous" },
-    { message = "^chore\\(deps.*\\)", skip = true },
-    { message = "^chore\\(pr\\)", skip = true },
-    { message = "^chore\\(pull\\)", skip = true },
-    { message = "^chore|^ci", group = "<!-- 7 -->Miscellaneous" },
-    { body = ".*security", group = "<!-- 8 -->Security" },
-    { message = "^revert", group = "<!-- 9 -->Revert" },
-    { message = ".*", group = "<!-- 10 -->Other" },
+    # Breaking changes lead, whatever their type.
+    { message = "^[a-z]+(\\([^)]*\\))?!:", group = "<!-- 0 -->⚠️ Breaking changes" },
+    { footer = "^BREAKING[ -]CHANGE", group = "<!-- 0 -->⚠️ Breaking changes" },
+    { message = "^feat", group = "<!-- 1 -->✨ Features" },
+    # `fix(deps)` is a dependency move worth a release; `chore(deps)` is not.
+    { message = "^fix\\(deps", group = "<!-- 4 -->📦 Dependencies" },
+    { message = "^fix", group = "<!-- 2 -->🪳 Bug fixes" },
+    { message = "^perf", group = "<!-- 3 -->🚀 Performance" },
+    { message = "^revert", group = "<!-- 5 -->⏪ Reverts" },
+    # Anything else (docs, ci, chore, refactor, style, test, build) changes nothing
+    # a consumer pins: it is left out of the notes and does not bump the version.
+    { message = ".*", skip = true },
 ]
 filter_commits = false
 fail_on_unmatched_commit = false
