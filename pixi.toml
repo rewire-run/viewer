@@ -1,6 +1,6 @@
 [workspace]
 name = "rewire-viewer"
-platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
+platforms = ["linux-64", "linux-aarch64", "osx-arm64", "win-64"]
 channels = ["conda-forge"]
 preview = ["pixi-build"]
 
