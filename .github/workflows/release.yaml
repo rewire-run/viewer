@@ -20,11 +20,12 @@ jobs:
     strategy:
       matrix:
         include:
+          # Pinned: the arm64 libudev step below installs from noble (24.04) package sources.
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
             zigbuild: true
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
+            os: ubuntu-24.04
             zigbuild: true
           - target: aarch64-apple-darwin
             os: macos-latest
