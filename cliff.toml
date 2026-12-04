@@ -10,11 +10,11 @@ body = """
 {% endif %}\
 {% for group, commits in commits | group_by(attribute="group") %}
     ### {{ group | striptags | trim | upper_first }}
-    {% for commit in commits %}
-        - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
-            {% if commit.breaking %}[**breaking**] {% endif %}\
-            {{ commit.message | upper_first }} ({{ commit.id | truncate(length=7, end="") }})
-    {% endfor %}
+{% for commit in commits %}
+    - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
+        {% if commit.breaking %}[**breaking**] {% endif %}\
+        {{ commit.message | upper_first }} ({{ commit.id | truncate(length=7, end="") }})\
+{% endfor %}
 {% endfor %}
 """
 trim = true
@@ -27,7 +27,9 @@ filter_unconventional = true
 require_conventional = false
 split_commits = false
 commit_preprocessors = []
-protect_breaking_commits = false
+# Keep a breaking commit even when a parser skips it, so `chore(deps)!` shows in
+# the notes as it does in the version bump.
+protect_breaking_commits = true
 commit_parsers = [
     { message = "^feat", group = "<!-- 0 -->Features" },
     { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
@@ -37,6 +39,8 @@ commit_parsers = [
     { message = "^style", group = "<!-- 5 -->Styling" },
     { message = "^test", group = "<!-- 6 -->Testing" },
     { message = "^chore\\(release\\): prepare for", skip = true },
+    # A breaking dependency move ships in the notes; any other is skipped.
+    { message = "^chore\\(deps.*\\)!", group = "<!-- 7 -->Miscellaneous" },
     { message = "^chore\\(deps.*\\)", skip = true },
     { message = "^chore\\(pr\\)", skip = true },
     { message = "^chore\\(pull\\)", skip = true },
