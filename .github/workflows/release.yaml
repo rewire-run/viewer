@@ -132,28 +132,12 @@ jobs:
     needs: [build, build-wasm]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@v6
+      # Published as rewire-code[bot], not github-actions[bot].
+      - uses: rewire-run/actions/github-release@v1
         with:
-          fetch-depth: 0
-
-      - name: Generate changelog
-        uses: orhun/git-cliff-action@v4
-        id: changelog
-        with:
-          config: cliff.toml
-          args: --latest --strip header
-
-      - uses: actions/download-artifact@v8
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          body: ${{ steps.changelog.outputs.content }}
           files: artifacts/*
-          generate_release_notes: false
+          app-id: ${{ secrets.REWIRE_CODE_APP_ID }}
+          private-key: ${{ secrets.REWIRE_CODE_PRIVATE_KEY }}
 
   deploy-wasm:
     name: deploy-wasm

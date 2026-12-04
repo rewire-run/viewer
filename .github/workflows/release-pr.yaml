@@ -1,0 +1,18 @@
+name: release-pr
+
+# Keeps one PR open that bumps the version to the next release. Merging it does
+# not release: push the vX.Y.Z tag when ready, and the tag runs release.yaml.
+# See rewire-run/actions/.github/workflows/release-pr.yaml.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-pr:
+    uses: rewire-run/actions/.github/workflows/release-pr.yaml@v2
+    secrets:
+      RELEASE_APP_ID: ${{ secrets.REWIRE_CODE_APP_ID }}
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.REWIRE_CODE_PRIVATE_KEY }}
