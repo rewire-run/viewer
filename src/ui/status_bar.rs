@@ -4,6 +4,10 @@ use rewire_extras::{ROS2NodeInfo, ROS2TopicInfo};
 
 use crate::connection::{ConnectionState, FleetSnapshot};
 
+const CONNECTING_COLOR: egui::Color32 = egui::Color32::GRAY;
+const CONNECTED_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 200, 120);
+const RECONNECTING_COLOR: egui::Color32 = egui::Color32::from_rgb(200, 80, 80);
+
 /// Bottom bar showing connection state, bridge fleet, node/topic counts, and uptime.
 pub struct StatusBar {
     has_db: bool,
@@ -55,20 +59,13 @@ impl StatusBar {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.add_space(8.0);
 
-            match self.state {
-                ConnectionState::Connecting => {
-                    ui.colored_label(egui::Color32::GRAY, "⬤");
-                    ui.label("Connecting...");
-                }
-                ConnectionState::Connected => {
-                    ui.colored_label(egui::Color32::from_rgb(80, 200, 120), "⬤");
-                    ui.label("Connected");
-                }
-                ConnectionState::Reconnecting => {
-                    ui.colored_label(egui::Color32::from_rgb(200, 80, 80), "⬤");
-                    ui.label("Reconnecting...");
-                }
-            }
+            let (color, label) = match self.state {
+                ConnectionState::Connecting => (CONNECTING_COLOR, "Connecting..."),
+                ConnectionState::Connected => (CONNECTED_COLOR, "Connected"),
+                ConnectionState::Reconnecting => (RECONNECTING_COLOR, "Reconnecting..."),
+            };
+            status_dot(ui, color);
+            ui.label(label);
 
             if let Some(fleet) = &self.fleet {
                 ui.separator();
@@ -115,6 +112,18 @@ impl StatusBar {
     }
 }
 
+/// Paints the connection indicator as a filled circle on the text row.
+///
+/// It is a shape rather than a circle character because the bundled fonts have no
+/// such glyph: it only showed where a system fallback font supplied one, and came
+/// out as an empty box on Windows.
+fn status_dot(ui: &mut egui::Ui, color: egui::Color32) {
+    let height = ui.text_style_height(&egui::TextStyle::Body);
+    let radius = height * 0.3;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(radius * 2.0, height), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), radius, color);
+}
+
 fn latest_len(
     db: &re_entity_db::EntityDb,
     path: &str,
@@ -131,4 +140,37 @@ fn latest_len(
         )
         .component_batch_raw(id)
         .map_or(0, |arr| arrow::array::Array::len(&*arr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Renders the bar headlessly and returns the fill of every circle it painted.
+    fn painted_circles(state: ConnectionState) -> Vec<egui::Color32> {
+        let bar = StatusBar::new(None, state, None, Duration::ZERO);
+        let output =
+            egui::Context::default().run_ui(egui::RawInput::default(), |ui| bar.render(ui));
+        let fills = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Circle(circle) => Some(circle.fill),
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        fills
+    }
+
+    #[test]
+    fn each_state_paints_one_dot_in_its_color() {
+        for (state, color) in [
+            (ConnectionState::Connecting, CONNECTING_COLOR),
+            (ConnectionState::Connected, CONNECTED_COLOR),
+            (ConnectionState::Reconnecting, RECONNECTING_COLOR),
+        ] {
+            assert_eq!(painted_circles(state), [color], "{state:?}");
+        }
+    }
 }
