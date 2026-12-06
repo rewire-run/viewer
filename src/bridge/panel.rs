@@ -36,12 +36,11 @@ const REWIRE_GLYPH: Icon = Icon::new(
 /// The glyph's height in the bar: the height of Rerun's own icons there.
 const GLYPH_HEIGHT: f32 = 16.0;
 
-/// Where the gap between the window buttons and Rerun's "Menu" has its
-/// center, measured from the end of the room Rerun leaves for the buttons.
+/// The center of the gap between the window buttons and Rerun's "Menu",
+/// from the end of Rerun's indent for the buttons.
 const GAP_CENTER: f32 = 2.0;
 
-/// The glyph's height in that gap: a little under the window buttons', which
-/// leaves it the space they leave each other.
+/// The glyph's height in that gap, small enough to leave room either side.
 const GAP_GLYPH_HEIGHT: f32 = 13.0;
 
 const PANEL_TIP: &str = "Shows the bridges running on this machine, to pause, resume, record \
@@ -113,11 +112,9 @@ impl Default for BridgesPanel {
 impl BridgesPanel {
     /// Draw the side panel, and the log panel when it is open.
     ///
-    /// Its toggle stays put in the top bar, before Rerun's menu, open or closed.
-    /// Where the window buttons sit on the left, as on macOS, Rerun's bar leaves
-    /// a gap after them that fits the toggle, so the closed panel goes entirely.
-    /// Elsewhere "Menu" starts at the window's edge, and the closed panel keeps a
-    /// rail to make the toggle's room, with the chosen bridge's controls on it.
+    /// The toggle stays at one place in the top bar. On macOS it fits in the
+    /// gap after the window buttons, so the closed panel hides entirely.
+    /// Elsewhere the closed panel keeps a rail to make room for it.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -125,9 +122,8 @@ impl BridgesPanel {
         bridges: &mut Bridges,
         relay: ConnectionState,
     ) {
-        // egui keeps a point for a panel's edge line and draws the line half a
-        // point wide. Rerun's panels have a background under the rest; these
-        // are drawn before it, so without one the rest shows through as black.
+        // Drawn before Rerun's UI, so nothing lies under the half point egui
+        // leaves beside a panel's edge line. Unfilled, it shows black.
         ui.painter()
             .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
         // The log is a bridge's, so there is none to show without one.
@@ -266,8 +262,6 @@ impl BridgesPanel {
         let screen = ui.ctx().content_rect();
         let side = Size::Small.icon_button_size();
         let left = if 0.0 < indent {
-            // Centered in the gap Rerun's bar leaves between the window buttons
-            // and "Menu".
             // shortcut: the gap is measured from Rerun 0.45's bar, check it when Rerun is upgraded
             indent + GAP_CENTER - side.x / 2.0
         } else {
@@ -286,7 +280,7 @@ impl BridgesPanel {
                 egui::Direction::LeftToRight,
             ))
             .with_class(Size::Small.class_name());
-        // On its own layer, above Rerun's bar, which it shares the gap with.
+        // On its own layer, above Rerun's bar.
         egui::Area::new(egui::Id::unique("rewire_bridges_toggle"))
             .order(egui::Order::Middle)
             .fixed_pos(slot.min)
