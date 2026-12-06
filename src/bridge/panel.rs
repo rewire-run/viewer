@@ -36,6 +36,13 @@ const REWIRE_GLYPH: Icon = Icon::new(
 /// The glyph's height in the bar: the height of Rerun's own icons there.
 const GLYPH_HEIGHT: f32 = 16.0;
 
+/// The center of the gap between the window buttons and Rerun's "Menu",
+/// from the end of Rerun's indent for the buttons.
+const GAP_CENTER: f32 = 2.0;
+
+/// The glyph's height in that gap, small enough to leave room either side.
+const GAP_GLYPH_HEIGHT: f32 = 13.0;
+
 const PANEL_TIP: &str = "Shows the bridges running on this machine, to pause, resume, record \
                          and choose what they stream.";
 
@@ -105,8 +112,9 @@ impl Default for BridgesPanel {
 impl BridgesPanel {
     /// Draw the side panel, and the log panel when it is open.
     ///
-    /// Closed, the panel narrows to a rail that keeps its toggle at the left
-    /// end of the top bar, before Rerun's menu.
+    /// The toggle stays at one place in the top bar. On macOS it fits in the
+    /// gap after the window buttons, so the closed panel hides entirely.
+    /// Elsewhere the closed panel keeps a rail to make room for it.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -114,6 +122,10 @@ impl BridgesPanel {
         bridges: &mut Bridges,
         relay: ConnectionState,
     ) {
+        // Drawn before Rerun's UI, so nothing lies under the half point egui
+        // leaves beside a panel's edge line. Unfilled, it shows black.
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, ui.visuals().panel_fill);
         // The log is a bridge's, so there is none to show without one.
         if self.log_open && bridges.links().next().is_some() {
             self.log_panel(ui, bridges);
@@ -125,31 +137,88 @@ impl BridgesPanel {
             fill: ui.visuals().panel_fill,
             ..Default::default()
         };
-        // Room either side of the toggle, as Rerun leaves at its bar's ends.
-        let margin = f32::from(ui.tokens().top_bar_margin().left);
-        if self.open {
-            egui::Panel::left("rewire_bridges")
-                .resizable(true)
-                .frame(fill)
-                .min_size(220.0)
-                .default_size(300.0)
-                .show(ui, |ui| self.contents(ui, indent, bridges, relay));
+        let panel = egui::Panel::left("rewire_bridges")
+            .resizable(true)
+            .frame(fill)
+            .min_size(220.0)
+            .default_size(300.0);
+        let was_open = self.open;
+        let mut open = was_open;
+        if 0.0 < indent {
+            panel.show_collapsible(ui, &mut open, |ui| {
+                self.contents(ui, bridges, relay);
+            });
         } else {
-            let toggle = Size::Small.icon_button_size().x;
-            egui::Panel::left("rewire_bridges_rail")
+            // Room either side of the toggle, as Rerun leaves at its bar's ends.
+            let rail_width = 2.0 * f32::from(ui.tokens().top_bar_margin().left)
+                + Size::Small.icon_button_size().x;
+            let rail = egui::Panel::left("rewire_bridges_rail")
                 .resizable(false)
                 .frame(fill)
-                .exact_size(indent + 2.0 * margin + toggle)
-                .show(ui, |ui| {
-                    ui.name_panel("Bridges rail");
-                    self.top_bar_strip(ui, indent);
-                });
+                .exact_size(rail_width);
+            egui::Panel::show_switched(ui, &mut open, rail, panel, |ui, expanded| {
+                if expanded {
+                    self.contents(ui, bridges, relay);
+                } else {
+                    self.rail(ui, rail_width, bridges, relay);
+                }
+            });
         }
+        // Dragging the panel's edge shut closes it.
+        if open != was_open {
+            self.open = open;
+        }
+        self.toggle(ui, indent);
     }
 
-    /// The panel's part of the top bar, carrying Rerun's bar across it, with
-    /// the panel's toggle at its left end.
-    fn top_bar_strip(&mut self, ui: &mut egui::Ui, indent: f32) {
+    /// The closed panel: the chosen bridge's state and controls as icons, the
+    /// log's toggle, and the relay's dot at the foot.
+    fn rail(
+        &mut self,
+        ui: &mut egui::Ui,
+        width: f32,
+        bridges: &mut Bridges,
+        relay: ConnectionState,
+    ) {
+        ui.name_panel("Bridges rail");
+        ui.spacing_mut().item_spacing.y = 0.0;
+        Self::top_bar_strip(ui);
+        // Held to the rail's width at the right edge: while the panel slides
+        // shut it is still drawn at full width, and that edge is what shows.
+        let room = ui.available_rect_before_wrap();
+        let column = room.with_min_x(room.right() - width);
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(column)
+                .layout(egui::Layout::top_down(egui::Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.add_space(8.0);
+                self.focused(ui, bridges, true);
+                if bridges.links().next().is_some() {
+                    self.log_toggle(ui);
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    relay_dot(ui, relay);
+                });
+            },
+        );
+    }
+
+    fn log_toggle(&mut self, ui: &mut egui::Ui) {
+        ui.medium_icon_toggle_button(
+            &icons::BOTTOM_PANEL_TOGGLE,
+            "Bridge log",
+            &mut self.log_open,
+        )
+        .on_hover_ui(|ui| {
+            Help::new("Bridge log").markdown(LOG_TIP).ui(ui);
+        });
+    }
+
+    /// The panel's part of the top bar, carrying Rerun's bar across it.
+    fn top_bar_strip(ui: &mut egui::Ui) {
         let height = ui.tokens().top_bar_height();
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), height),
@@ -171,10 +240,11 @@ impl BridgesPanel {
             0.0,
             tokens.top_bar_color,
         );
-        // And Rerun's line under its bar, carried along under the strip.
+        // And Rerun's line under its bar, carried along under the strip and
+        // across the crossing, at the height egui draws Rerun's.
         overlay.hline(
-            rect.x_range().expand(2.0),
-            rect.bottom() - 0.5,
+            egui::Rangef::new(rect.left() - 2.0, crossing.right() + 1.0),
+            rect.bottom() - 0.75,
             ui.visuals().widgets.noninteractive.bg_stroke,
         );
         if response.double_clicked() {
@@ -183,73 +253,80 @@ impl BridgesPanel {
         } else if response.drag_started_by(egui::PointerButton::Primary) {
             ui.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
+    }
 
-        // Added after the strip's own drag and double click, so it takes the
-        // pointer first.
+    /// The panel's toggle, at one place in the top bar whether the panel is
+    /// open, closed or sliding between the two.
+    fn toggle(&mut self, ui: &egui::Ui, indent: f32) {
+        let tokens = ui.tokens();
+        let screen = ui.ctx().content_rect();
         let side = Size::Small.icon_button_size();
+        let left = if 0.0 < indent {
+            // shortcut: the gap is measured from Rerun 0.45's bar, check it when Rerun is upgraded
+            indent + GAP_CENTER - side.x / 2.0
+        } else {
+            f32::from(tokens.top_bar_margin().left)
+        };
         let slot = egui::Rect::from_min_size(
             egui::pos2(
-                rect.left() + indent + f32::from(tokens.top_bar_margin().left),
-                rect.center().y - side.y / 2.0,
+                screen.left() + left,
+                screen.top() + (tokens.top_bar_height() - side.y) / 2.0,
             ),
             side,
         );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(slot)
-                .layout(egui::Layout::centered_and_justified(
-                    egui::Direction::LeftToRight,
-                ))
-                .with_class(Size::Small.class_name()),
-        );
-        // Styled as Rerun's top bar buttons: no fill until hovered.
-        egui::containers::menu::menu_style(child.style_mut());
-        // Capped by height only, so the glyph keeps its own proportions.
-        let glyph = REWIRE_GLYPH.as_image().max_height(GLYPH_HEIGHT);
-        let response = child
-            .add(
-                egui::Button::new(glyph.alt_text("Bridges panel"))
-                    .image_tint_follows_text_color(false)
-                    .icon_button(),
-            )
-            .on_hover_ui(|ui| {
-                Help::new(if self.open {
-                    "Hide Bridges"
-                } else {
-                    "Show Bridges"
-                })
-                .markdown(PANEL_TIP)
-                .ui(ui);
+        let builder = egui::UiBuilder::new()
+            .max_rect(slot)
+            .layout(egui::Layout::centered_and_justified(
+                egui::Direction::LeftToRight,
+            ))
+            .with_class(Size::Small.class_name());
+        // On its own layer, above Rerun's bar.
+        egui::Area::new(egui::Id::unique("rewire_bridges_toggle"))
+            .order(egui::Order::Middle)
+            .fixed_pos(slot.min)
+            .show(ui.ctx(), |ui| {
+                ui.scope_builder(builder, |ui| {
+                    // Styled as Rerun's top bar buttons: no fill until hovered.
+                    egui::containers::menu::menu_style(ui.style_mut());
+                    // Capped by height only, so the glyph keeps its own proportions.
+                    let glyph = REWIRE_GLYPH.as_image().max_height(if 0.0 < indent {
+                        GAP_GLYPH_HEIGHT
+                    } else {
+                        GLYPH_HEIGHT
+                    });
+                    let response = ui
+                        .add(
+                            egui::Button::new(glyph.alt_text("Bridges panel"))
+                                .image_tint_follows_text_color(false)
+                                .icon_button(),
+                        )
+                        .on_hover_ui(|ui| {
+                            Help::new(if self.open {
+                                "Hide Bridges"
+                            } else {
+                                "Show Bridges"
+                            })
+                            .markdown(PANEL_TIP)
+                            .ui(ui);
+                        });
+                    if response.clicked() {
+                        self.open = !self.open;
+                    }
+                });
             });
-        if response.clicked() {
-            self.open = !self.open;
-        }
     }
 
-    fn contents(
-        &mut self,
-        ui: &mut egui::Ui,
-        indent: f32,
-        bridges: &mut Bridges,
-        relay: ConnectionState,
-    ) {
+    fn contents(&mut self, ui: &mut egui::Ui, bridges: &mut Bridges, relay: ConnectionState) {
         ui.name_panel("Bridges panel");
         // List items bring their own spacing.
         ui.spacing_mut().item_spacing.y = 0.0;
-        self.top_bar_strip(ui, indent);
+        Self::top_bar_strip(ui);
 
         ui.panel_content(|ui| {
             ui.panel_title_bar_with_buttons("Bridges", Some(HELP), |ui| {
                 // Both act on a bridge, so they wait for one.
                 if bridges.links().next().is_some() {
-                    ui.medium_icon_toggle_button(
-                        &icons::BOTTOM_PANEL_TOGGLE,
-                        "Bridge log",
-                        &mut self.log_open,
-                    )
-                    .on_hover_ui(|ui| {
-                        Help::new("Bridge log").markdown(LOG_TIP).ui(ui);
-                    });
+                    self.log_toggle(ui);
                     // A mode rather than a panel, so it takes Rerun's blue
                     // selected look when on, as its Play and Loop buttons do.
                     let follow = ui
@@ -279,7 +356,7 @@ impl BridgesPanel {
                         .with_corner_radius(ui.tokens().normal_corner_radius());
                     list_item::list_item_scope_with_style(ui, "rewire_bridges_list", style, |ui| {
                         Self::picker(ui, bridges);
-                        self.focused(ui, bridges);
+                        self.focused(ui, bridges, false);
                     });
                 });
             });
@@ -393,7 +470,9 @@ impl BridgesPanel {
         }
     }
 
-    fn focused(&mut self, ui: &mut egui::Ui, bridges: &mut Bridges) {
+    /// The chosen bridge: all of it in the panel, its state and controls alone
+    /// on the rail.
+    fn focused(&mut self, ui: &mut egui::Ui, bridges: &mut Bridges, rail: bool) {
         let Some(key) = bridges.focus.clone() else {
             return;
         };
@@ -408,10 +487,14 @@ impl BridgesPanel {
         let endpoint = link.entry().endpoint.clone();
 
         let mut sections = Sections::new(&key, &state, &endpoint);
-        ui.add_space(8.0);
-        sections.controls(ui);
-        ui.add_space(8.0);
-        sections.show(ui, &mut self.topic_filter);
+        if rail {
+            sections.rail(ui);
+        } else {
+            ui.add_space(8.0);
+            sections.controls(ui);
+            ui.add_space(8.0);
+            sections.show(ui, &mut self.topic_filter);
+        }
         let actions = sections.into_actions();
         bridges.apply(&key, actions);
     }
