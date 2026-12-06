@@ -70,7 +70,7 @@ Decided instead:
   - Identity: `--name`, else the hostname with `-2`, `-3`…; a `--name` already taken is refused. Same id
     in the registry and on heartbeats. `logging::LogTap` feeds `WatchLogs`.
   - `apps/desktop`, `crates/ui`, the bundle scripts and the Linux `.desktop` entry are deleted.
-    `rewire app` runs `rewire-viewer`, and is no longer hidden.
+    `rewire app` is removed too: `rewire record` opens a viewer when none is running.
 - **Viewer.** Native-only `src/bridge/`: `registry`, `link`, `fleet`, `panel`, `sections`, `format`. The
   registry reader is reimplemented (about 60 lines) instead of moved to extras: the JSON files are the
   contract. The desktop `Backend` trait, `state/` and `components/` were **not** ported; the UI is
