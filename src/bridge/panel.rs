@@ -36,12 +36,6 @@ const REWIRE_GLYPH: Icon = Icon::new(
 /// The glyph's height in the bar: the height of Rerun's own icons there.
 const GLYPH_HEIGHT: f32 = 16.0;
 
-/// The glyph's width over its height, from its view box (595 by 678).
-const GLYPH_ASPECT: f32 = 595.0 / 678.0;
-
-/// Room either side of the toggle in the bar, as Rerun leaves at its ends.
-const BAR_MARGIN: f32 = 8.0;
-
 const PANEL_TIP: &str = "Shows the bridges running on this machine, to pause, resume, record \
                          and choose what they stream.";
 
@@ -131,6 +125,8 @@ impl BridgesPanel {
             fill: ui.visuals().panel_fill,
             ..Default::default()
         };
+        // Room either side of the toggle, as Rerun leaves at its bar's ends.
+        let margin = f32::from(ui.tokens().top_bar_margin().left);
         if self.open {
             egui::Panel::left("rewire_bridges")
                 .resizable(true)
@@ -143,7 +139,7 @@ impl BridgesPanel {
             egui::Panel::left("rewire_bridges_rail")
                 .resizable(false)
                 .frame(fill)
-                .exact_size(indent + 2.0 * BAR_MARGIN + toggle)
+                .exact_size(indent + 2.0 * margin + toggle)
                 .show(ui, |ui| {
                     ui.name_panel("Bridges rail");
                     self.top_bar_strip(ui, indent);
@@ -166,27 +162,21 @@ impl BridgesPanel {
         // the two read as one bar with the panel below it.
         let crossing =
             egui::Rect::from_min_max(rect.right_top(), rect.right_bottom() + egui::vec2(3.0, 0.0));
-        ui.ctx()
-            .layer_painter(egui::LayerId::new(
-                egui::Order::Middle,
-                egui::Id::unique("rewire_bar_crossing"),
-            ))
-            .rect_filled(
-                crossing.expand2(egui::vec2(1.0, 0.0)),
-                0.0,
-                tokens.top_bar_color,
-            );
+        let overlay = ui.ctx().layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::unique("rewire_bar_crossing"),
+        ));
+        overlay.rect_filled(
+            crossing.expand2(egui::vec2(1.0, 0.0)),
+            0.0,
+            tokens.top_bar_color,
+        );
         // And Rerun's line under its bar, carried along under the strip.
-        ui.ctx()
-            .layer_painter(egui::LayerId::new(
-                egui::Order::Middle,
-                egui::Id::unique("rewire_bar_crossing"),
-            ))
-            .hline(
-                rect.x_range().expand(2.0),
-                rect.bottom() - 0.5,
-                ui.visuals().widgets.noninteractive.bg_stroke,
-            );
+        overlay.hline(
+            rect.x_range().expand(2.0),
+            rect.bottom() - 0.5,
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
         if response.double_clicked() {
             let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
             ui.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
@@ -199,7 +189,7 @@ impl BridgesPanel {
         let side = Size::Small.icon_button_size();
         let slot = egui::Rect::from_min_size(
             egui::pos2(
-                rect.left() + indent + BAR_MARGIN,
+                rect.left() + indent + f32::from(tokens.top_bar_margin().left),
                 rect.center().y - side.y / 2.0,
             ),
             side,
@@ -214,9 +204,8 @@ impl BridgesPanel {
         );
         // Styled as Rerun's top bar buttons: no fill until hovered.
         egui::containers::menu::menu_style(child.style_mut());
-        let glyph = REWIRE_GLYPH
-            .as_image()
-            .fit_to_exact_size(egui::vec2(GLYPH_HEIGHT * GLYPH_ASPECT, GLYPH_HEIGHT));
+        // Capped by height only, so the glyph keeps its own proportions.
+        let glyph = REWIRE_GLYPH.as_image().max_height(GLYPH_HEIGHT);
         let response = child
             .add(
                 egui::Button::new(glyph.alt_text("Bridges panel"))

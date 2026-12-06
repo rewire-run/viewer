@@ -207,6 +207,9 @@ New module `src/bridge/`, gated on `cfg(not(target_arch = "wasm32"))`:
   the local registry and show the relay's other bridges read-only. The viewer never spawns a bridge
   process.
 - Status bar: keep "N bridges" from the relay. Clicking it opens the Bridges panel (phase 3).
+  *Superseded:* the status bar was removed. The Bridges dropdown lists every bridge, the relay
+  connection is a dot in the panel's title bar, and the Rewire glyph at the top-left toggles the
+  panel.
 
 Exit: with two local bridges running, the viewer lists both, sends a signal to both from a test or a
 debug command, and logs each outcome separately. No new UI yet.
@@ -257,7 +260,7 @@ Copy the desktop app's modules into the viewer, then port them to egui 0.38:
 | `views/topics_panel.rs`, `details_modal.rs` | merge into `src/views/topics.rs` | one Topics view. Without a bridge it stays read-only from `/rewire/topics`; with one it adds a selection column, rates, filter and the context menu |
 | `views/setup_view.rs` | side panel or Rerun view "Setup" | connection, streaming, throttles, mappings |
 | `views/log_view.rs` | bottom panel tab | fed by `WatchLogs` |
-| `views/replay_bar.rs` | above the status bar, shown only in bag mode | follows FEATURES.md: live and replay are separate modes |
+| `views/replay_bar.rs` | along the bottom, shown only in bag mode | follows FEATURES.md: live and replay are separate modes |
 | `command.rs`, `shortcuts.rs` | `src/bridge/command.rs` | register with Rerun's command palette if the 0.45 API allows it; otherwise keep `Cmd+K` and rebind it so it doesn't clash |
 | `views/menu_bar.rs`, `menu/native.rs`, `theme.rs`, `traffic_light_inset` | **dropped** | the viewer uses Rerun's window chrome, menu and theme |
 | `logging.rs` | **dropped** | the bridge owns its logs now; the viewer keeps `re_log` |
