@@ -23,6 +23,11 @@ A custom [Rerun](https://rerun.io) viewer for ROS 2 visualization, built on top 
 
 - **Topics Panel** — sortable table of subscribed ROS 2 topics with type, publisher count, and subscriber count
 - **Nodes Panel** — sortable table of discovered ROS 2 nodes with transport info
+- **Bridges Panel** (desktop) — the bridges running on this machine, found through their registry
+  files. Choose one from the dropdown to pause, resume or rotate it, choose which topics it
+  streams, and see where its output goes, its rate caps and how it joined the graph. Bridges
+  heard of only through the relay are listed in the dropdown but cannot be chosen.
+- **Bridge log** (desktop) — the focused bridge's log, streamed from it
 - **Status Bar** — live connection state, relay-sourced bridge count, node count, topic count, and uptime
 - **Self-healing connection** — dials a relay (or any Rerun gRPC endpoint) and auto-reconnects with
   backoff; start order does not matter
@@ -57,6 +62,31 @@ rewire-viewer --connect robot.local:9876
 
 If no relay is running yet, the viewer waits in "Connecting..." and attaches as soon as one
 appears; if the relay restarts, it reconnects on its own.
+
+### Controlling bridges
+
+The viewer attaches to bridges; it never starts or stops one. Start a bridge on its command line,
+as always:
+
+```bash
+rewire record                          # every topic, named after this machine
+rewire record --topics /scan /tf       # the topics to start with
+rewire record --name arm --save run    # named, to tell two apart, and saving
+```
+
+It streams to the viewer it finds and appears in the Bridges panel within a second. Choose it from
+the dropdown at the top of the panel; its controls sit right under it:
+
+- **Topics.** Check or uncheck a topic and the bridge subscribes or drops it at once. The
+  `--topics` filter only decides where it starts: a topic unchecked here stays off even when the
+  filter matches it, and a topic checked here streams even when the filter does not. The bridge
+  keeps the choice, so every viewer attached to it sees the same one.
+- **Pause and Resume.** A paused bridge keeps its subscriptions and its rates, but sends nothing to
+  its output, so the recording has a gap. Ctrl+C on its command line is the only way to stop one.
+- **New recording.** Rotates the output onto a fresh recording, as `rewire log` does.
+
+Where the output goes, the rate caps and how the bridge joined the graph are shown as its command
+line set them.
 
 ## Web viewer
 

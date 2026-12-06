@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use re_ui::UiExt as _;
 use rewire_extras::{ROS2NodeInfo, ROS2TopicInfo};
 
 use crate::connection::{ConnectionState, FleetSnapshot};
@@ -7,6 +8,13 @@ use crate::connection::{ConnectionState, FleetSnapshot};
 const CONNECTING_COLOR: egui::Color32 = egui::Color32::GRAY;
 const CONNECTED_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 200, 120);
 const RECONNECTING_COLOR: egui::Color32 = egui::Color32::from_rgb(200, 80, 80);
+
+/// Panels the status bar can show and hide, each present only where the build has it.
+#[derive(Default)]
+pub struct PanelToggles<'a> {
+    /// Whether the Bridges panel is expanded; native builds only.
+    pub bridges: Option<&'a mut bool>,
+}
 
 /// Bottom bar showing connection state, bridge fleet, node/topic counts, and uptime.
 pub struct StatusBar {
@@ -52,12 +60,20 @@ impl StatusBar {
         }
     }
 
-    /// Draws the status bar into the given `Ui`.
-    pub fn render(&self, ui: &mut egui::Ui) {
+    /// Draws the status bar into the given `Ui`, with a button for each panel in `toggles`.
+    pub fn render(&self, ui: &mut egui::Ui, toggles: &mut PanelToggles<'_>) {
         ui.add_space(2.0);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             ui.add_space(8.0);
+
+            if let Some(open) = toggles.bridges.as_deref_mut() {
+                ui.medium_icon_toggle_button(
+                    &re_ui::icons::LEFT_PANEL_TOGGLE,
+                    "Bridges panel",
+                    open,
+                );
+            }
 
             let (color, label) = match self.state {
                 ConnectionState::Connecting => (CONNECTING_COLOR, "Connecting..."),
@@ -149,8 +165,9 @@ mod tests {
     /// Renders the bar headlessly and returns the fill of every circle it painted.
     fn painted_circles(state: ConnectionState) -> Vec<egui::Color32> {
         let bar = StatusBar::new(None, state, None, Duration::ZERO);
-        let output =
-            egui::Context::default().run_ui(egui::RawInput::default(), |ui| bar.render(ui));
+        let output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            bar.render(ui, &mut PanelToggles::default());
+        });
         let fills = output
             .shapes
             .iter()

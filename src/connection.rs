@@ -37,6 +37,8 @@ pub struct FleetSnapshot {
     pub bridge_count: usize,
     /// True when at least one bridge reports itself actively streaming.
     pub any_active: bool,
+    /// Every bridge the relay has heard from, as `(bridge id, streaming)`.
+    pub bridges: Vec<(String, bool)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -124,6 +126,13 @@ impl RelayLink {
                     any_active: bridges
                         .iter()
                         .any(|b| matches!(BridgeState::from(b.state), BridgeState::Active)),
+                    bridges: bridges
+                        .iter()
+                        .map(|b| {
+                            let active = matches!(BridgeState::from(b.state), BridgeState::Active);
+                            (b.bridge_id.clone(), active)
+                        })
+                        .collect(),
                 };
                 Self::store_fleet(&fleet, Some(snapshot));
                 tokio::time::sleep(POLL_INTERVAL).await;

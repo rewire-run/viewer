@@ -2,7 +2,7 @@ mod status_bar;
 
 use re_ui::UiExt as _;
 
-pub use status_bar::StatusBar;
+pub use status_bar::{PanelToggles, StatusBar};
 
 /// Renders a clickable column header with a sort-direction indicator.
 ///

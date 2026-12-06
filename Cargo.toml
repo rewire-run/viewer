@@ -48,7 +48,11 @@ re_grpc_server = "0.45"
 re_log_channel = "0.45"
 re_memory = "0.45"
 re_uri = "0.45"
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio-stream = "0.1"
+tonic = "0.14"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu"] }
@@ -70,3 +74,8 @@ web-sys = { version = "0.3.77", features = [
   "VideoFrame",
   "Window",
 ] }
+
+# Local only: builds against the sibling extras checkout until the bridge-control
+# protocol is tagged. Drop this table and bump the tag above once it is.
+[patch."https://github.com/rewire-run/extras"]
+rewire-extras = { path = "../extras" }
