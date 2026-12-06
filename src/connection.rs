@@ -3,7 +3,7 @@
 //! Rerun's `re_grpc_client::read::stream` is one-shot: its receiver dies on the first
 //! error or close and never redials. [`RelayLink`] hands the viewer one stable receiver
 //! and feeds it from a pump that redials with backoff, exposing a [`ConnectionState`]
-//! for the status bar.
+//! for the Bridges panel.
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,10 +33,8 @@ pub enum ConnectionState {
 /// Snapshot of the relay's bridge fleet, refreshed by the poll task.
 #[derive(Debug, Clone)]
 pub struct FleetSnapshot {
-    /// Number of bridges the relay has heard from recently.
-    pub bridge_count: usize,
-    /// True when at least one bridge reports itself actively streaming.
-    pub any_active: bool,
+    /// Every bridge the relay has heard from, as `(bridge id, streaming)`.
+    pub bridges: Vec<(String, bool)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,7 +82,7 @@ impl RelayLink {
         (Self { state, fleet }, rx)
     }
 
-    /// Current state of the link, for the status bar.
+    /// Current state of the link, for the Bridges panel.
     #[must_use]
     pub fn state(&self) -> ConnectionState {
         *self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -120,10 +118,13 @@ impl RelayLink {
                 };
                 let bridges = response.into_inner().bridges;
                 let snapshot = FleetSnapshot {
-                    bridge_count: bridges.len(),
-                    any_active: bridges
+                    bridges: bridges
                         .iter()
-                        .any(|b| matches!(BridgeState::from(b.state), BridgeState::Active)),
+                        .map(|b| {
+                            let active = matches!(BridgeState::from(b.state), BridgeState::Active);
+                            (b.bridge_id.clone(), active)
+                        })
+                        .collect(),
                 };
                 Self::store_fleet(&fleet, Some(snapshot));
                 tokio::time::sleep(POLL_INTERVAL).await;

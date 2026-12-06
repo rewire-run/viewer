@@ -1,6 +1,6 @@
 use clap::Parser;
 use rewire_viewer::connection::RelayLink;
-use rewire_viewer::{app, control, views};
+use rewire_viewer::{app, bridge, control, views};
 
 /// Rewire viewer based on Rerun API for bridge introspection.
 #[derive(Parser)]
@@ -45,7 +45,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         native_options,
         Box::new(move |cc| {
             re_viewer::customize_eframe_and_setup_renderer(cc)?;
-            let mut rerun_app = re_viewer::App::new(
+            // Built with a command channel of our own, so the Bridges panel can switch to a
+            // recording a bridge starts; `App::new` would keep the sender to itself.
+            let (commands, command_rx) = re_viewer_context::command_channel();
+            let mut rerun_app = re_viewer::App::with_commands(
                 main_thread_token,
                 rewire_viewer::build_info(),
                 app_env,
@@ -53,6 +56,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 cc,
                 None,
                 re_viewer::AsyncRuntimeHandle::from_current_tokio_runtime_or_wasmbindgen()?,
+                re_viewer::register_text_log_receiver(),
+                (commands.clone(), command_rx),
             );
             // Rerun's update check advertises Rerun releases. It already ran inside `App::new`,
             // so this stops it from the next launch on, through the saved settings.
@@ -62,7 +67,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             views::DiagnosticsView::register(&mut rerun_app)?;
             rerun_app.add_log_receiver(rx);
             rerun_app.add_log_receiver(control_rx);
-            Ok(Box::new(app::RewireApp::new(rerun_app, link)))
+            let bridges = bridge::Bridges::new(
+                &tokio::runtime::Handle::current(),
+                cc.egui_ctx.clone(),
+                bridge::Registry::default_listen(),
+            );
+            Ok(Box::new(app::RewireApp::new(
+                rerun_app, link, bridges, commands,
+            )))
         }),
     )?;
 
