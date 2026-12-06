@@ -32,24 +32,26 @@ pub fn bytes_per_sec(bytes: f64) -> String {
     }
 }
 
-/// How a bridge stands, in a word or two, and the color its dot takes.
-#[must_use]
-pub fn standing(ui: &egui::Ui, state: &LinkState) -> (String, egui::Color32) {
-    let tokens = ui.tokens();
-    let visuals = ui.visuals();
-    let weak = visuals.weak_text_color();
-    match &state.reach {
-        Reach::Connecting => return ("Connecting…".to_owned(), weak),
-        Reach::Lost(_) => return ("Unreachable".to_owned(), visuals.error_fg_color),
-        Reach::Connected => {}
-    }
-    match state.run_state() {
-        Some(pb::RunState::Streaming) => ("Streaming".to_owned(), tokens.success_text_color),
-        Some(pb::RunState::Paused) => ("Paused".to_owned(), visuals.warn_fg_color),
-        Some(pb::RunState::Unspecified) => ("Unknown".to_owned(), weak),
-        // Connected, but reporting nothing: a bridge from before the control
-        // protocol, which still records.
-        None => ("Recording".to_owned(), tokens.info_text_color),
+impl LinkState {
+    /// How the bridge stands, in a word or two, and the color its dot takes.
+    #[must_use]
+    pub fn standing(&self, ui: &egui::Ui) -> (String, egui::Color32) {
+        let tokens = ui.tokens();
+        let visuals = ui.visuals();
+        let weak = visuals.weak_text_color();
+        match &self.reach {
+            Reach::Connecting => return ("Connecting…".to_owned(), weak),
+            Reach::Lost(_) => return ("Unreachable".to_owned(), visuals.error_fg_color),
+            Reach::Connected => {}
+        }
+        match self.run_state() {
+            Some(pb::RunState::Streaming) => ("Streaming".to_owned(), tokens.success_text_color),
+            Some(pb::RunState::Paused) => ("Paused".to_owned(), visuals.warn_fg_color),
+            Some(pb::RunState::Unspecified) => ("Unknown".to_owned(), weak),
+            // Connected, but reporting nothing: a bridge from before the
+            // control protocol, which still records.
+            None => ("Recording".to_owned(), tokens.info_text_color),
+        }
     }
 }
 

@@ -17,7 +17,7 @@ use rewire_extras::proto::v3::bridge_service_client::BridgeServiceClient;
 use tokio_stream::StreamExt as _;
 use tonic::transport::{Channel, Endpoint};
 
-use super::registry::RegistryEntry;
+use super::registry::Announcement;
 
 /// Log records kept per bridge.
 const LOG_CAPACITY: usize = 1000;
@@ -53,6 +53,29 @@ pub struct Outcome {
     pub action: &'static str,
     /// What came back.
     pub result: Result<Done, String>,
+}
+
+impl Outcome {
+    /// Raise this as a notification, worded for a person.
+    pub fn report(&self) {
+        let Self {
+            bridge,
+            action,
+            result,
+        } = self;
+        match result {
+            Ok(Done::Quiet) => {}
+            Ok(Done::Said(said)) => {
+                re_log::info!(target: "rerun::bridges", "{bridge}: {action}: {said}");
+            }
+            Ok(Done::Recording(id)) => {
+                re_log::info!(target: "rerun::bridges", "{bridge}: {action}: recording {id}");
+            }
+            Err(reason) => {
+                re_log::warn!(target: "rerun::bridges", "{bridge}: {action} failed: {reason}");
+            }
+        }
+    }
 }
 
 /// What a request that worked produced.
@@ -146,7 +169,7 @@ impl Shared {
 
 /// A link to one bridge. Dropping it stops the link.
 pub struct BridgeLink {
-    entry: RegistryEntry,
+    entry: Announcement,
     shared: Arc<Shared>,
     outcomes: mpsc::Sender<Outcome>,
     runtime: tokio::runtime::Handle,
@@ -161,10 +184,10 @@ impl Drop for BridgeLink {
 }
 
 impl BridgeLink {
-    /// Start linking to the bridge `entry` announces.
+    /// Start linking to the bridge `entry` announced.
     #[must_use]
     pub fn open(
-        entry: RegistryEntry,
+        entry: Announcement,
         runtime: &tokio::runtime::Handle,
         egui: egui::Context,
         outcomes: mpsc::Sender<Outcome>,
@@ -173,11 +196,14 @@ impl BridgeLink {
             state: Mutex::new(LinkState::default()),
             client: Mutex::new(None),
         });
-        let supervisor = runtime.spawn(supervise(
-            entry.endpoint.clone(),
-            Arc::clone(&shared),
-            egui.clone(),
-        ));
+        let supervisor = runtime.spawn(
+            Supervisor {
+                endpoint: entry.endpoint.clone(),
+                shared: Arc::clone(&shared),
+                egui: egui.clone(),
+            }
+            .run(),
+        );
         Self {
             entry,
             shared,
@@ -188,9 +214,9 @@ impl BridgeLink {
         }
     }
 
-    /// The registry entry this link was opened from.
+    /// The announcement this link was opened from.
     #[must_use]
-    pub fn entry(&self) -> &RegistryEntry {
+    pub fn entry(&self) -> &Announcement {
         &self.entry
     }
 
@@ -306,128 +332,142 @@ fn describe(status: &tonic::Status) -> String {
 }
 
 /// Dial, follow, and dial again, until the link is dropped.
-async fn supervise(endpoint: String, shared: Arc<Shared>, egui: egui::Context) {
-    let mut backoff = BACKOFF_MIN;
-    loop {
-        let reason = match connect(&endpoint).await {
-            Ok(client) => {
-                backoff = BACKOFF_MIN;
-                follow(client, &shared, &egui).await
+/// Keeps one link connected: dials the bridge, follows it while it answers,
+/// and redials with backoff when it stops.
+struct Supervisor {
+    endpoint: String,
+    shared: Arc<Shared>,
+    egui: egui::Context,
+}
+
+impl Supervisor {
+    /// Run until the task is aborted.
+    async fn run(self) {
+        let mut backoff = BACKOFF_MIN;
+        loop {
+            let reason = match self.connect().await {
+                Ok(client) => {
+                    backoff = BACKOFF_MIN;
+                    self.follow(client).await
+                }
+                Err(reason) => reason,
+            };
+            self.shared.set_client(None);
+            {
+                let mut state = self.shared.state();
+                state.reach = Reach::Lost(reason);
+                state.busy = 0;
             }
-            Err(reason) => reason,
+            self.egui.request_repaint();
+            tokio::time::sleep(backoff).await;
+            backoff = (backoff * 2).min(BACKOFF_MAX);
+        }
+    }
+
+    async fn connect(&self) -> Result<Client, String> {
+        let endpoint = &self.endpoint;
+        let channel = Endpoint::from_shared(endpoint.clone())
+            .map_err(|error| format!("bad endpoint `{endpoint}`: {error}"))?
+            .connect_timeout(CONNECT_TIMEOUT)
+            .connect()
+            .await
+            .map_err(|_| "the bridge is not answering".to_owned())?;
+        Ok(BridgeServiceClient::new(channel))
+    }
+
+    /// Follow a connected bridge until it stops answering, returning why.
+    async fn follow(&self, mut client: Client) -> String {
+        let shared = &self.shared;
+        let egui = &self.egui;
+        let info = match client.get_bridge_info(pb::GetBridgeInfoRequest {}).await {
+            Ok(info) => info.into_inner(),
+            // A bridge from before the control protocol still lists its topics.
+            // It is shown read-only.
+            Err(status) if status.code() == tonic::Code::Unimplemented => pb::BridgeInfo::default(),
+            Err(status) => return describe(&status),
         };
-        shared.set_client(None);
         {
             let mut state = shared.state();
-            state.reach = Reach::Lost(reason);
-            state.busy = 0;
+            state.reach = Reach::Connected;
+            state.info = Some(info);
+            state.snapshot = None;
+            // The log is reopened with a backlog, which would repeat what is kept.
+            state.logs.clear();
         }
+        shared.set_client(Some(client.clone()));
         egui.request_repaint();
-        tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(BACKOFF_MAX);
-    }
-}
 
-async fn connect(endpoint: &str) -> Result<Client, String> {
-    let channel = Endpoint::from_shared(endpoint.to_owned())
-        .map_err(|error| format!("bad endpoint `{endpoint}`: {error}"))?
-        .connect_timeout(CONNECT_TIMEOUT)
-        .connect()
-        .await
-        .map_err(|_| "the bridge is not answering".to_owned())?;
-    Ok(BridgeServiceClient::new(channel))
-}
-
-/// Follow a connected bridge until it stops answering, returning why.
-async fn follow(mut client: Client, shared: &Arc<Shared>, egui: &egui::Context) -> String {
-    let info = match client.get_bridge_info(pb::GetBridgeInfoRequest {}).await {
-        Ok(info) => info.into_inner(),
-        // A bridge from before the control protocol still lists its topics.
-        // It is shown read-only.
-        Err(status) if status.code() == tonic::Code::Unimplemented => pb::BridgeInfo::default(),
-        Err(status) => return describe(&status),
-    };
-    {
-        let mut state = shared.state();
-        state.reach = Reach::Connected;
-        state.info = Some(info);
-        state.snapshot = None;
-        // The log is reopened with a backlog, which would repeat what is kept.
-        state.logs.clear();
-    }
-    shared.set_client(Some(client.clone()));
-    egui.request_repaint();
-
-    let snapshots = {
-        let mut client = client.clone();
-        async move {
-            let mut stream = match client.watch_bridge(pb::WatchBridgeRequest {}).await {
-                Ok(stream) => stream.into_inner(),
-                // Too old to report how it stands, or not willing to: shown
-                // read-only rather than lost.
-                Err(status)
-                    if matches!(
-                        status.code(),
-                        tonic::Code::Unimplemented | tonic::Code::FailedPrecondition
-                    ) =>
-                {
-                    return std::future::pending().await;
-                }
-                Err(status) => return describe(&status),
-            };
-            while let Some(next) = stream.next().await {
-                match next {
-                    Ok(snapshot) => {
-                        shared.state().snapshot = Some(snapshot);
-                        egui.request_repaint();
+        let snapshots = {
+            let mut client = client.clone();
+            async move {
+                let mut stream = match client.watch_bridge(pb::WatchBridgeRequest {}).await {
+                    Ok(stream) => stream.into_inner(),
+                    // Too old to report how it stands, or not willing to: shown
+                    // read-only rather than lost.
+                    Err(status)
+                        if matches!(
+                            status.code(),
+                            tonic::Code::Unimplemented | tonic::Code::FailedPrecondition
+                        ) =>
+                    {
+                        return std::future::pending().await;
                     }
                     Err(status) => return describe(&status),
+                };
+                while let Some(next) = stream.next().await {
+                    match next {
+                        Ok(snapshot) => {
+                            shared.state().snapshot = Some(snapshot);
+                            egui.request_repaint();
+                        }
+                        Err(status) => return describe(&status),
+                    }
+                }
+                "the bridge closed its snapshot stream".to_owned()
+            }
+        };
+
+        let logs = {
+            let mut client = client.clone();
+            async move {
+                let mut stream = match client
+                    .watch_logs(pb::WatchLogsRequest {
+                        backlog: LOG_BACKLOG,
+                    })
+                    .await
+                {
+                    Ok(stream) => stream.into_inner(),
+                    // A bridge that publishes no log is not a lost one.
+                    Err(_) => return std::future::pending().await,
+                };
+                while let Some(Ok(record)) = stream.next().await {
+                    let mut state = shared.state();
+                    if state.logs.len() == LOG_CAPACITY {
+                        state.logs.pop_front();
+                    }
+                    state.logs.push_back(record);
+                    drop(state);
+                    egui.request_repaint();
+                }
+                std::future::pending().await
+            }
+        };
+
+        let ping = async move {
+            loop {
+                tokio::time::sleep(PING_INTERVAL).await;
+                if let Err(status) = client.get_bridge_info(pb::GetBridgeInfoRequest {}).await {
+                    if status.code() != tonic::Code::Unimplemented {
+                        return describe(&status);
+                    }
                 }
             }
-            "the bridge closed its snapshot stream".to_owned()
-        }
-    };
+        };
 
-    let logs = {
-        let mut client = client.clone();
-        async move {
-            let mut stream = match client
-                .watch_logs(pb::WatchLogsRequest {
-                    backlog: LOG_BACKLOG,
-                })
-                .await
-            {
-                Ok(stream) => stream.into_inner(),
-                // A bridge that publishes no log is not a lost one.
-                Err(_) => return std::future::pending().await,
-            };
-            while let Some(Ok(record)) = stream.next().await {
-                let mut state = shared.state();
-                if state.logs.len() == LOG_CAPACITY {
-                    state.logs.pop_front();
-                }
-                state.logs.push_back(record);
-                drop(state);
-                egui.request_repaint();
-            }
-            std::future::pending().await
+        tokio::select! {
+            reason = snapshots => reason,
+            reason = logs => reason,
+            reason = ping => reason,
         }
-    };
-
-    let ping = async move {
-        loop {
-            tokio::time::sleep(PING_INTERVAL).await;
-            if let Err(status) = client.get_bridge_info(pb::GetBridgeInfoRequest {}).await {
-                if status.code() != tonic::Code::Unimplemented {
-                    return describe(&status);
-                }
-            }
-        }
-    };
-
-    tokio::select! {
-        reason = snapshots => reason,
-        reason = logs => reason,
-        reason = ping => reason,
     }
 }

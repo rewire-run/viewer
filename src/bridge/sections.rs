@@ -3,7 +3,7 @@
 //!
 //! The command line decides everything but the topics and the pause, so those
 //! two are the only controls here; the rest is shown as it was set. Drawing
-//! never touches the network: a section queues [`Action`]s, which the panel
+//! never touches the network: [`Sections`] queues [`Action`]s, which the panel
 //! applies once the frame's UI is done.
 
 use egui::NumExt as _;
@@ -28,242 +28,281 @@ pub enum Action {
     Send(Signal),
 }
 
-/// Everything a section draws from, read once per frame.
-pub struct View<'a> {
-    /// The bridge's name.
-    pub key: &'a str,
-    /// Its latest state, without its log.
-    pub state: &'a LinkState,
-    /// The registry entry's endpoint.
-    pub endpoint: &'a str,
+/// One bridge's sections for one frame: what they draw from, read once, and
+/// the actions they queue.
+pub struct Sections<'a> {
+    key: &'a str,
+    state: &'a LinkState,
+    endpoint: &'a str,
+    actions: Vec<Action>,
 }
 
-/// Draw every section for the focused bridge.
-pub fn show(
-    ui: &mut egui::Ui,
-    view: &View<'_>,
-    topic_filter: &mut String,
-    actions: &mut Vec<Action>,
-) {
-    overview(ui, view);
-    let Some(snapshot) = view
-        .state
-        .snapshot
-        .as_ref()
-        .filter(|_| view.state.controllable())
-    else {
-        return;
-    };
-    topics(ui, view, topic_filter, actions);
-    output(ui, snapshot);
-    throttles(ui, snapshot);
-    connection(ui, snapshot);
-}
+impl<'a> Sections<'a> {
+    /// The sections for the bridge `key`, in `state`, reached at `endpoint`.
+    #[must_use]
+    pub fn new(key: &'a str, state: &'a LinkState, endpoint: &'a str) -> Self {
+        Self {
+            key,
+            state,
+            endpoint,
+            actions: Vec::new(),
+        }
+    }
 
-fn overview(ui: &mut egui::Ui, view: &View<'_>) {
-    let state = view.state;
-    ui.section_collapsing_header("Overview")
-        .with_help_text(
-            "Who the focused bridge is and how it stands. It was started on its command line, \
-             which is also the only place to stop it.",
-        )
-        .show(ui, |ui| {
-            let (word, color) = format::standing(ui, state);
-            property(
-                ui,
-                PropertyContent::new("State").value_fn(move |ui, _| {
-                    let height = ui.text_style_height(&egui::TextStyle::Body);
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(height, height), egui::Sense::hover());
-                    format::dot(ui, rect, color);
-                    ui.label(word);
-                }),
-            );
-            if let Some(info) = &state.info {
-                if !info.version.is_empty() {
-                    property(
-                        ui,
-                        PropertyContent::new("Version").value_text(&info.version),
-                    );
-                }
-                if !info.hostname.is_empty() {
-                    property(ui, PropertyContent::new("Host").value_text(&info.hostname));
-                }
-                if info.pid != 0 {
-                    property(
-                        ui,
-                        PropertyContent::new("Process").value_text(info.pid.to_string()),
-                    );
-                }
-            }
-            property(
-                ui,
-                PropertyContent::new("Endpoint").value_text(view.endpoint),
-            );
-            if let Some(recording) = state
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.recording_id.as_ref())
-            {
-                property(ui, PropertyContent::new("Recording").value_text(recording));
-            }
+    /// What the sections asked for this frame.
+    #[must_use]
+    pub fn into_actions(self) -> Vec<Action> {
+        self.actions
+    }
 
-            match &state.reach {
-                Reach::Lost(reason) => {
-                    ui.add_space(4.0);
-                    ui.error_label(format!("Not answering: {reason}"));
+    /// The bridge's controls: Pause or Resume, whichever applies, and New
+    /// recording. Disabled, with why, when the bridge cannot be controlled.
+    pub fn controls(&mut self, ui: &mut egui::Ui) {
+        let state = self.state;
+        let paused = state.run_state() == Some(pb::RunState::Paused);
+        let toggle = if paused {
+            Signal::Resume
+        } else {
+            Signal::Pause
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            for signal in [toggle, Signal::NewRecording] {
+                let refusal = signal.refusal(state);
+                let response = ui.add_enabled(refusal.is_none(), signal.button());
+                let response = match refusal {
+                    Some(reason) => {
+                        response.on_disabled_hover_text(format!("{} {reason}", self.key))
+                    }
+                    None => response.on_hover_text(signal.hover()),
+                };
+                if response.clicked() {
+                    self.actions.push(Action::Send(signal));
                 }
-                Reach::Connected if !state.controllable() => {
-                    ui.add_space(4.0);
-                    ui.info_label(
-                        "This bridge is too old to be controlled from a viewer. Upgrade rewire \
-                         and start it again.",
-                    );
-                }
-                _ => {}
             }
         });
-}
+        if paused && state.controllable() {
+            ui.add_space(6.0);
+            ui.warning_label("Paused: messages are dropped before the output. Rates still show.");
+        }
+    }
 
-fn topics(ui: &mut egui::Ui, view: &View<'_>, filter: &mut String, actions: &mut Vec<Action>) {
-    let Some(snapshot) = &view.state.snapshot else {
-        return;
-    };
-    ui.section_collapsing_header("Topics")
-        .with_help_text(
-            "Topics on the graph. A checked topic streams whenever it has a publisher. The \
-             bridge starts with the topics its command line chose; a change here takes effect at \
-             once, and the bridge keeps it, so every viewer attached to it sees the same one.",
-        )
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = FORM_SPACING;
-            let selected = snapshot.topics.iter().filter(|t| t.selected).count();
-            let needle = filter.trim().to_lowercase();
-            let shown: Vec<&pb::TopicStatus> = snapshot
-                .topics
-                .iter()
-                .filter(|t| needle.is_empty() || t.name.to_lowercase().contains(&needle))
-                .collect();
+    /// Every section, in order.
+    pub fn show(&mut self, ui: &mut egui::Ui, topic_filter: &mut String) {
+        self.overview(ui);
+        let state = self.state;
+        let Some(snapshot) = state.snapshot.as_ref().filter(|_| state.controllable()) else {
+            return;
+        };
+        self.topics(ui, snapshot, topic_filter);
+        output(ui, snapshot);
+        throttles(ui, snapshot);
+        connection(ui, snapshot);
+    }
 
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(filter)
-                        .hint_text("Filter topics")
-                        .desired_width(f32::INFINITY.at_most(ui.available_width() - 4.0)),
+    fn overview(&self, ui: &mut egui::Ui) {
+        let state = self.state;
+        ui.section_collapsing_header("Overview")
+            .with_help_text(
+                "Who the focused bridge is and how it stands. It was started on its command \
+                 line, which is also the only place to stop it.",
+            )
+            .show(ui, |ui| {
+                let (word, color) = state.standing(ui);
+                property(
+                    ui,
+                    PropertyContent::new("State").value_fn(move |ui, _| {
+                        let height = ui.text_style_height(&egui::TextStyle::Body);
+                        let (rect, _) = ui
+                            .allocate_exact_size(egui::vec2(height, height), egui::Sense::hover());
+                        format::dot(ui, rect, color);
+                        ui.label(word);
+                    }),
                 );
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.weak(format!("{selected} of {} selected", snapshot.topics.len()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            selected > 0,
-                            egui::Button::new("Clear").secondary().size_small(),
-                        )
-                        .on_hover_text("Deselect every topic")
-                        .clicked()
-                    {
-                        actions.push(Action::Select(pb::SetSelectionRequest {
-                            deselect: snapshot
-                                .topics
-                                .iter()
-                                .filter(|t| t.selected)
-                                .map(|t| t.name.clone())
-                                .collect(),
-                            ..pb::SetSelectionRequest::default()
-                        }));
+                if let Some(info) = &state.info {
+                    if !info.version.is_empty() {
+                        property(
+                            ui,
+                            PropertyContent::new("Version").value_text(&info.version),
+                        );
                     }
-                    let pickable: Vec<pb::TopicRef> = shown
-                        .iter()
-                        .filter(|t| t.supported && !t.selected)
-                        .map(|t| topic_ref(t))
-                        .collect();
-                    if ui
-                        .add_enabled(
-                            !pickable.is_empty(),
-                            egui::Button::new("Select shown").secondary().size_small(),
-                        )
-                        .on_hover_text("Select every supported topic the filter shows")
-                        .clicked()
-                    {
-                        actions.push(Action::Select(pb::SetSelectionRequest {
-                            select: pickable,
-                            ..pb::SetSelectionRequest::default()
-                        }));
+                    if !info.hostname.is_empty() {
+                        property(ui, PropertyContent::new("Host").value_text(&info.hostname));
+                    }
+                    if info.pid != 0 {
+                        property(
+                            ui,
+                            PropertyContent::new("Process").value_text(info.pid.to_string()),
+                        );
+                    }
+                }
+                property(
+                    ui,
+                    PropertyContent::new("Endpoint").value_text(self.endpoint),
+                );
+                if let Some(recording) = state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|s| s.recording_id.as_ref())
+                {
+                    property(ui, PropertyContent::new("Recording").value_text(recording));
+                }
+
+                match &state.reach {
+                    Reach::Lost(reason) => {
+                        ui.add_space(4.0);
+                        ui.error_label(format!("Not answering: {reason}"));
+                    }
+                    Reach::Connected if !state.controllable() => {
+                        ui.add_space(4.0);
+                        ui.info_label(
+                            "This bridge is too old to be controlled from a viewer. Upgrade \
+                             rewire and start it again.",
+                        );
+                    }
+                    _ => {}
+                }
+            });
+    }
+
+    fn topics(&mut self, ui: &mut egui::Ui, snapshot: &pb::BridgeSnapshot, filter: &mut String) {
+        ui.section_collapsing_header("Topics")
+            .with_help_text(
+                "Topics on the graph. A checked topic streams whenever it has a publisher. The \
+                 bridge starts with the topics its command line chose; a change here takes \
+                 effect at once, and the bridge keeps it, so every viewer attached to it sees \
+                 the same one.",
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = FORM_SPACING;
+                let selected = snapshot.topics.iter().filter(|t| t.selected).count();
+                let needle = filter.trim().to_lowercase();
+                let shown: Vec<&pb::TopicStatus> = snapshot
+                    .topics
+                    .iter()
+                    .filter(|t| needle.is_empty() || t.name.to_lowercase().contains(&needle))
+                    .collect();
+
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(filter)
+                            .hint_text("Filter topics")
+                            .desired_width(f32::INFINITY.at_most(ui.available_width() - 4.0)),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.weak(format!("{selected} of {} selected", snapshot.topics.len()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                selected > 0,
+                                egui::Button::new("Clear").secondary().size_small(),
+                            )
+                            .on_hover_text("Deselect every topic")
+                            .clicked()
+                        {
+                            self.actions.push(Action::Select(pb::SetSelectionRequest {
+                                deselect: snapshot
+                                    .topics
+                                    .iter()
+                                    .filter(|t| t.selected)
+                                    .map(|t| t.name.clone())
+                                    .collect(),
+                                ..pb::SetSelectionRequest::default()
+                            }));
+                        }
+                        let pickable: Vec<pb::TopicRef> = shown
+                            .iter()
+                            .filter(|t| t.supported && !t.selected)
+                            .map(|t| topic_ref(t))
+                            .collect();
+                        if ui
+                            .add_enabled(
+                                !pickable.is_empty(),
+                                egui::Button::new("Select shown").secondary().size_small(),
+                            )
+                            .on_hover_text("Select every supported topic the filter shows")
+                            .clicked()
+                        {
+                            self.actions.push(Action::Select(pb::SetSelectionRequest {
+                                select: pickable,
+                                ..pb::SetSelectionRequest::default()
+                            }));
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+
+                if snapshot.topics.is_empty() {
+                    ui.weak("No topics on the graph yet.");
+                    return;
+                }
+                if shown.is_empty() {
+                    ui.weak("No topic matches the filter.");
+                    return;
+                }
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    for topic in shown {
+                        self.topic_row(ui, topic);
                     }
                 });
             });
-            ui.add_space(4.0);
+    }
 
-            if snapshot.topics.is_empty() {
-                ui.weak("No topics on the graph yet.");
-                return;
+    fn topic_row(&mut self, ui: &mut egui::Ui, topic: &pb::TopicStatus) {
+        let tokens = ui.tokens();
+        let visuals = ui.visuals();
+        let color = match topic.activity() {
+            pb::TopicActivity::Active => tokens.success_text_color,
+            pb::TopicActivity::Pending => visuals.warn_fg_color,
+            pb::TopicActivity::Refused => visuals.error_fg_color,
+            pb::TopicActivity::Idle | pb::TopicActivity::Unspecified => {
+                if topic.selected {
+                    tokens.info_text_color
+                } else {
+                    visuals.weak_text_color().gamma_multiply(0.5)
+                }
             }
-            if shown.is_empty() {
-                ui.weak("No topic matches the filter.");
-                return;
-            }
-            ui.scope(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                for topic in shown {
-                    topic_row(ui, topic, actions);
+        };
+        let rate = topic.hz.map(format::hz).unwrap_or_default();
+        let mut checked = topic.selected;
+        let supported = topic.supported;
+        let content = LabelContent::new(&topic.name)
+            .truncate(true)
+            .weak(!supported)
+            .with_icon_fn(move |ui, rect, _| format::dot(ui, rect, color))
+            .with_always_show_buttons(true)
+            .with_buttons(|ui| {
+                ui.add_enabled(supported, egui::Checkbox::without_text(&mut checked))
+                    .on_hover_text("Stream this topic")
+                    .on_disabled_hover_text("No converter for this type");
+                if !rate.is_empty() {
+                    ui.weak(rate);
                 }
             });
-        });
-}
-
-fn topic_row(ui: &mut egui::Ui, topic: &pb::TopicStatus, actions: &mut Vec<Action>) {
-    let tokens = ui.tokens();
-    let visuals = ui.visuals();
-    let color = match topic.activity() {
-        pb::TopicActivity::Active => tokens.success_text_color,
-        pb::TopicActivity::Pending => visuals.warn_fg_color,
-        pb::TopicActivity::Refused => visuals.error_fg_color,
-        pb::TopicActivity::Idle | pb::TopicActivity::Unspecified => {
-            if topic.selected {
-                tokens.info_text_color
-            } else {
-                visuals.weak_text_color().gamma_multiply(0.5)
-            }
+        let response = ui
+            .list_item()
+            .interactive(true)
+            .show_flat(ui, content)
+            .on_hover_ui(|ui| topic_tooltip(ui, topic));
+        if response.clicked() && supported {
+            checked = !checked;
         }
-    };
-    let rate = topic.hz.map(format::hz).unwrap_or_default();
-    let mut checked = topic.selected;
-    let supported = topic.supported;
-    let content = LabelContent::new(&topic.name)
-        .truncate(true)
-        .weak(!supported)
-        .with_icon_fn(move |ui, rect, _| format::dot(ui, rect, color))
-        .with_always_show_buttons(true)
-        .with_buttons(|ui| {
-            ui.add_enabled(supported, egui::Checkbox::without_text(&mut checked))
-                .on_hover_text("Stream this topic")
-                .on_disabled_hover_text("No converter for this type");
-            if !rate.is_empty() {
-                ui.weak(rate);
-            }
-        });
-    let response = ui
-        .list_item()
-        .interactive(true)
-        .show_flat(ui, content)
-        .on_hover_ui(|ui| topic_tooltip(ui, topic));
-    if response.clicked() && supported {
-        checked = !checked;
-    }
-    if checked != topic.selected {
-        actions.push(Action::Select(if checked {
-            pb::SetSelectionRequest {
-                select: vec![topic_ref(topic)],
-                ..pb::SetSelectionRequest::default()
-            }
-        } else {
-            pb::SetSelectionRequest {
-                deselect: vec![topic.name.clone()],
-                ..pb::SetSelectionRequest::default()
-            }
-        }));
+        if checked != topic.selected {
+            self.actions.push(Action::Select(if checked {
+                pb::SetSelectionRequest {
+                    select: vec![topic_ref(topic)],
+                    ..pb::SetSelectionRequest::default()
+                }
+            } else {
+                pb::SetSelectionRequest {
+                    deselect: vec![topic.name.clone()],
+                    ..pb::SetSelectionRequest::default()
+                }
+            }));
+        }
     }
 }
 
@@ -376,7 +415,7 @@ fn connection(ui: &mut egui::Ui, snapshot: &pb::BridgeSnapshot) {
             );
             let domain = joined
                 .domain_id
-                .map_or_else(|| "From ROS_DOMAIN_ID".to_owned(), |id| id.to_string());
+                .map_or_else(|| "Not reported".to_owned(), |id| id.to_string());
             property(ui, PropertyContent::new("Domain").value_text(domain));
             property(
                 ui,
@@ -386,49 +425,21 @@ fn connection(ui: &mut egui::Ui, snapshot: &pb::BridgeSnapshot) {
         });
 }
 
-/// The chosen bridge's controls: Pause or Resume, whichever applies, and New
-/// recording. Disabled, with why, when the bridge cannot be controlled.
-pub fn controls(ui: &mut egui::Ui, view: &View<'_>, actions: &mut Vec<Action>) {
-    let state = view.state;
-    let paused = state.run_state() == Some(pb::RunState::Paused);
-    let toggle = if paused {
-        Signal::Resume
-    } else {
-        Signal::Pause
-    };
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        for signal in [toggle, Signal::NewRecording] {
-            let refusal = signal.refusal(state);
-            let response = ui.add_enabled(refusal.is_none(), signal_button(signal));
-            let response = match refusal {
-                Some(reason) => response.on_disabled_hover_text(format!("{} {reason}", view.key)),
-                None => response.on_hover_text(signal.hover()),
-            };
-            if response.clicked() {
-                actions.push(Action::Send(signal));
-            }
+impl Signal {
+    /// The button this signal is drawn as: Rerun's small panel button,
+    /// primary for the one that undoes a pause and secondary otherwise.
+    fn button(self) -> egui::Button<'static> {
+        let icon = match self {
+            Self::Pause => &icons::PAUSE,
+            Self::Resume => &icons::PLAY,
+            Self::NewRecording => &icons::RECORDING,
+        };
+        let button = egui::Button::new((icon.as_image(), self.label())).size_small();
+        if self == Self::Resume {
+            button.primary()
+        } else {
+            button.secondary()
         }
-    });
-    if paused && state.controllable() {
-        ui.add_space(6.0);
-        ui.warning_label("Paused: messages are dropped before the output. Rates still show.");
-    }
-}
-
-/// The button a signal is drawn as: Rerun's small panel button, primary for
-/// the one that undoes a pause and secondary otherwise.
-fn signal_button(signal: Signal) -> egui::Button<'static> {
-    let icon = match signal {
-        Signal::Pause => &icons::PAUSE,
-        Signal::Resume => &icons::PLAY,
-        Signal::NewRecording => &icons::RECORDING,
-    };
-    let button = egui::Button::new((icon.as_image(), signal.label())).size_small();
-    if signal == Signal::Resume {
-        button.primary()
-    } else {
-        button.secondary()
     }
 }
 

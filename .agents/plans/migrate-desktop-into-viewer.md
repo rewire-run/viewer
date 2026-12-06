@@ -72,8 +72,10 @@ Decided instead:
   - `apps/desktop`, `crates/ui`, the bundle scripts and the Linux `.desktop` entry are deleted.
     `rewire app` is removed too: `rewire record` opens a viewer when none is running.
 - **Viewer.** Native-only `src/bridge/`: `registry`, `link`, `fleet`, `panel`, `sections`, `format`. The
-  registry reader is reimplemented (about 60 lines) instead of moved to extras: the JSON files are the
-  contract. The desktop `Backend` trait, `state/` and `components/` were **not** ported; the UI is
+  viewer and the bridge talk only over gRPC and share no code (the viewer is public, the bridge
+  private): the viewer hosts `BridgeRegistryService` on loopback port 9879, and each bridge announces
+  its control endpoint there as a renewed lease. A first build read the bridge's registry files
+  instead; that was replaced. The desktop `Backend` trait, `state/` and `components/` were **not** ported; the UI is
   written from `re_ui` pieces (panel title bar, list items, section headers, property rows, design
   tokens, Rerun icons and notifications). Topic selection lives in the Bridges panel; the Topics
   SpaceView stays a pure view of recorded data. The viewer persists nothing per bridge: the bridge holds

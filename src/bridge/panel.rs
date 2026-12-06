@@ -11,7 +11,7 @@ use rewire_extras::proto::v3 as pb;
 
 use super::fleet::Bridges;
 use super::format;
-use super::sections::{self, Action, View};
+use super::sections::Sections;
 
 const HELP: &str = "The rewire bridges running on this machine. Choose one to pause or resume \
                     its output, start a new recording, and choose what it streams. Bridges start \
@@ -138,7 +138,7 @@ impl BridgesPanel {
         let rows: Vec<(String, String, egui::Color32)> = bridges
             .links()
             .map(|(key, link)| {
-                let (word, color) = link.read(|state| format::standing(ui, state));
+                let (word, color) = link.read(|state| state.standing(ui));
                 (key.clone(), word, color)
             })
             .collect();
@@ -190,7 +190,7 @@ impl BridgesPanel {
                 if !bridges.remote().is_empty() {
                     ui.add(ComboItemHeader::new("On other machines"));
                     for remote in bridges.remote() {
-                        let word = if remote.active { "Streaming" } else { "Idle" };
+                        let word = remote.standing();
                         ui.add_enabled(
                             false,
                             ComboItem::new(remote.bridge_id.as_str()).value(word),
@@ -206,6 +206,12 @@ impl BridgesPanel {
 
     fn empty(ui: &mut egui::Ui, bridges: &Bridges) {
         ui.add_space(8.0);
+        if bridges.hosting_error().is_some() {
+            ui.warning_label(
+                "Another Rewire Viewer on this machine controls its bridges. Close it to control                  them from here.",
+            );
+            return;
+        }
         ui.weak("No bridges running on this machine.");
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -217,7 +223,7 @@ impl BridgesPanel {
         }
         ui.add_space(8.0);
         for remote in bridges.remote() {
-            let word = if remote.active { "Streaming" } else { "Idle" };
+            let word = remote.standing();
             let content = LabelContent::new(remote.bridge_id.as_str())
                 .truncate(true)
                 .weak(true)
@@ -247,17 +253,13 @@ impl BridgesPanel {
         });
         let endpoint = link.entry().endpoint.clone();
 
-        let mut actions = Vec::new();
-        let view = View {
-            key: &key,
-            state: &state,
-            endpoint: &endpoint,
-        };
+        let mut sections = Sections::new(&key, &state, &endpoint);
         ui.add_space(8.0);
-        sections::controls(ui, &view, &mut actions);
+        sections.controls(ui);
         ui.add_space(8.0);
-        sections::show(ui, &view, &mut self.topic_filter, &mut actions);
-        apply(bridges, &key, actions);
+        sections.show(ui, &mut self.topic_filter);
+        let actions = sections.into_actions();
+        bridges.apply(&key, actions);
     }
 
     fn log_panel(&mut self, ui: &mut egui::Ui, bridges: &Bridges) {
@@ -359,22 +361,6 @@ fn top_bar_strip(ui: &mut egui::Ui) {
         ui.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     } else if response.drag_started_by(egui::PointerButton::Primary) {
         ui.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-    }
-}
-
-/// Apply what the sections asked for, now that nothing borrows the fleet.
-fn apply(bridges: &mut Bridges, key: &str, actions: Vec<Action>) {
-    for action in actions {
-        if let Action::Send(signal) = action {
-            bridges.send(key, signal);
-            continue;
-        }
-        let Some(link) = bridges.link(key) else {
-            return;
-        };
-        if let Action::Select(request) = action {
-            link.set_selection(request);
-        }
     }
 }
 

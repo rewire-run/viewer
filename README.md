@@ -23,8 +23,9 @@ A custom [Rerun](https://rerun.io) viewer for ROS 2 visualization, built on top 
 
 - **Topics Panel** — sortable table of subscribed ROS 2 topics with type, publisher count, and subscriber count
 - **Nodes Panel** — sortable table of discovered ROS 2 nodes with transport info
-- **Bridges Panel** (desktop) — the bridges running on this machine, found through their registry
-  files. Choose one from the dropdown to pause, resume or rotate it, choose which topics it
+- **Bridges Panel** (desktop) — the bridges running on this machine. Each bridge announces itself
+  to the viewer over gRPC (`BridgeRegistryService` on loopback port 9879), so one viewer per
+  machine controls its bridges. Choose one from the dropdown to pause, resume or rotate it, choose which topics it
   streams, and see where its output goes, its rate caps and how it joined the graph. Bridges
   heard of only through the relay are listed in the dropdown but cannot be chosen.
 - **Bridge log** (desktop) — the focused bridge's log, streamed from it

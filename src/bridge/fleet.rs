@@ -1,6 +1,7 @@
 //! Every bridge the viewer knows of, and the signals sent to them.
 //!
-//! Bridges on this machine come from the registry and get a control link.
+//! Bridges on this machine announce themselves to the viewer's registry and
+//! get a control link.
 //! Bridges elsewhere are known only from the relay's heartbeats: the viewer
 //! shows them, but cannot control them, since a control endpoint listens on
 //! loopback.
@@ -11,17 +12,14 @@
 //! panel, takes every signal and edit.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::sync::{mpsc, Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::net::SocketAddr;
+use std::sync::mpsc;
 
 use rewire_extras::proto::v3 as pb;
 
 use super::link::{BridgeLink, Done, LinkState, Outcome};
-use super::registry::{self, RegistryEntry};
-
-/// How often the registry directory is reread.
-const SCAN_INTERVAL: Duration = Duration::from_secs(1);
+use super::registry::{Announcement, Registry};
+use super::sections::Action;
 
 /// A signal, sent to the focused bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +74,7 @@ impl Signal {
     }
 }
 
+/// A bridge on another machine, known only from the relay's heartbeats.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteBridge {
     /// Its name.
@@ -84,12 +83,25 @@ pub struct RemoteBridge {
     pub active: bool,
 }
 
+impl RemoteBridge {
+    /// How it stands, in a word.
+    #[must_use]
+    pub fn standing(&self) -> &'static str {
+        if self.active {
+            "Streaming"
+        } else {
+            "Idle"
+        }
+    }
+}
+
 /// Every bridge the viewer knows of.
 pub struct Bridges {
     runtime: tokio::runtime::Handle,
     egui: egui::Context,
-    scanned: Arc<Mutex<Vec<RegistryEntry>>>,
-    scanner: tokio::task::JoinHandle<()>,
+    registry: Registry,
+    /// The registry's gRPC server, or why it could not start.
+    hosting: Result<tokio::task::JoinHandle<()>, String>,
     links: BTreeMap<String, BridgeLink>,
     remote: Vec<RemoteBridge>,
     outcomes: mpsc::Receiver<Outcome>,
@@ -106,22 +118,32 @@ pub struct Bridges {
 
 impl Drop for Bridges {
     fn drop(&mut self) {
-        self.scanner.abort();
+        if let Ok(server) = &self.hosting {
+            server.abort();
+        }
     }
 }
 
 impl Bridges {
-    /// Start watching the registry in `dir`.
+    /// Host the bridge registry on `listen` and follow what bridges announce
+    /// there.
     #[must_use]
-    pub fn new(runtime: &tokio::runtime::Handle, egui: egui::Context, dir: PathBuf) -> Self {
-        let scanned = Arc::new(Mutex::new(Vec::new()));
-        let scanner = runtime.spawn(scan(dir, Arc::clone(&scanned), egui.clone()));
+    pub fn new(runtime: &tokio::runtime::Handle, egui: egui::Context, listen: SocketAddr) -> Self {
+        let registry = Registry::new(egui.clone());
+        let hosting = registry.serve(runtime, listen).map_err(|error| {
+            re_log::warn!(
+                target: "rerun::bridges",
+                "Cannot host the bridge registry on {listen}: {error}. Another Rewire Viewer \
+                 probably controls the bridges on this machine."
+            );
+            error.to_string()
+        });
         let (outcome_tx, outcomes) = mpsc::channel();
         Self {
             runtime: runtime.clone(),
             egui,
-            scanned,
-            scanner,
+            registry,
+            hosting,
             links: BTreeMap::new(),
             remote: Vec::new(),
             outcomes,
@@ -135,12 +157,7 @@ impl Bridges {
     /// Bring the links in line with the registry and the relay, and report
     /// finished requests. Returns the recordings rotated to, for following.
     pub fn update(&mut self, heartbeats: &[(String, bool)]) -> Vec<String> {
-        let scanned = self
-            .scanned
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        self.sync(scanned);
+        self.sync(self.registry.current());
 
         self.remote = heartbeats
             .iter()
@@ -153,7 +170,7 @@ impl Bridges {
 
         let mut started = Vec::new();
         while let Ok(outcome) = self.outcomes.try_recv() {
-            report(&outcome);
+            outcome.report();
             if let Ok(Done::Recording(id)) = &outcome.result {
                 if !id.is_empty() {
                     started.push(id.clone());
@@ -163,10 +180,10 @@ impl Bridges {
         started
     }
 
-    fn sync(&mut self, scanned: Vec<RegistryEntry>) {
-        let keys: BTreeSet<String> = scanned.iter().map(RegistryEntry::key).collect();
+    fn sync(&mut self, announced: Vec<Announcement>) {
+        let keys: BTreeSet<String> = announced.iter().map(Announcement::key).collect();
         self.links.retain(|key, _| keys.contains(key));
-        for entry in scanned {
+        for entry in announced {
             let key = entry.key();
             // A bridge restarted under the same name is a new process on a
             // new port, so its old link would dial nothing.
@@ -219,10 +236,31 @@ impl Bridges {
         &self.remote
     }
 
+    /// Why this viewer does not host the bridge registry, if it does not.
+    #[must_use]
+    pub fn hosting_error(&self) -> Option<&str> {
+        self.hosting.as_ref().err().map(String::as_str)
+    }
+
     /// Whether no bridge is known at all.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.links.is_empty() && self.remote.is_empty()
+    }
+
+    /// Apply what the panel's sections asked of `key`, once the frame no
+    /// longer borrows the fleet.
+    pub fn apply(&self, key: &str, actions: Vec<Action>) {
+        for action in actions {
+            match action {
+                Action::Send(signal) => self.send(key, signal),
+                Action::Select(request) => {
+                    if let Some(link) = self.links.get(key) {
+                        link.set_selection(request);
+                    }
+                }
+            }
+        }
     }
 
     /// Send `signal` to one bridge.
@@ -235,45 +273,6 @@ impl Bridges {
             Signal::Resume => link.resume(),
             Signal::NewRecording => link.new_recording(),
         }
-    }
-}
-
-/// Raise a finished request as a notification, worded for a person.
-fn report(outcome: &Outcome) {
-    let Outcome {
-        bridge,
-        action,
-        result,
-    } = outcome;
-    match result {
-        Ok(Done::Quiet) => {}
-        Ok(Done::Said(said)) => {
-            re_log::info!(target: "rerun::bridges", "{bridge}: {action}: {said}")
-        }
-        Ok(Done::Recording(id)) => {
-            re_log::info!(target: "rerun::bridges", "{bridge}: {action}: recording {id}");
-        }
-        Err(reason) => {
-            re_log::warn!(target: "rerun::bridges", "{bridge}: {action} failed: {reason}")
-        }
-    }
-}
-
-/// Reread the registry until the fleet is dropped. Off the UI thread, since
-/// the temp dir it falls back to can hold a great many files.
-async fn scan(dir: PathBuf, scanned: Arc<Mutex<Vec<RegistryEntry>>>, egui: egui::Context) {
-    loop {
-        let dir_for_scan = dir.clone();
-        if let Ok(entries) =
-            tokio::task::spawn_blocking(move || registry::scan(&dir_for_scan)).await
-        {
-            let mut current = scanned.lock().unwrap_or_else(PoisonError::into_inner);
-            if *current != entries {
-                *current = entries;
-                egui.request_repaint();
-            }
-        }
-        tokio::time::sleep(SCAN_INTERVAL).await;
     }
 }
 
@@ -332,23 +331,19 @@ mod tests {
         assert!(Signal::Pause.refusal(&state).is_some());
     }
 
-    fn entry(name: &str, pid: u32) -> RegistryEntry {
-        RegistryEntry {
-            pid,
+    fn entry(name: &str, pid: u32) -> Announcement {
+        Announcement {
             bridge_id: name.to_owned(),
             endpoint: "http://127.0.0.1:9".to_owned(),
-            app_id: String::new(),
-            recording_id: String::new(),
-            started_at: String::new(),
-            version: String::new(),
+            pid,
         }
     }
 
     #[test]
     fn a_restarted_bridge_takes_its_focus_back_unless_another_was_chosen() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let dir = std::env::temp_dir().join("rewire-viewer-fleet-test-none");
-        let mut bridges = Bridges::new(runtime.handle(), egui::Context::default(), dir);
+        let listen = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut bridges = Bridges::new(runtime.handle(), egui::Context::default(), listen);
         let _guard = runtime.enter();
 
         bridges.sync(vec![entry("Alpha", 1), entry("arm", 2)]);

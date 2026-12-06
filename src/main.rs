@@ -70,7 +70,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let bridges = bridge::Bridges::new(
                 &tokio::runtime::Handle::current(),
                 cc.egui_ctx.clone(),
-                bridge::registry_dir(),
+                bridge::Registry::default_listen(),
             );
             Ok(Box::new(app::RewireApp::new(
                 rerun_app, link, bridges, commands,
