@@ -121,10 +121,7 @@ impl eframe::App for RewireApp {
             let native = &mut self.native;
             native
                 .panel
-                .show(ui, &mut native.bridges, self.link.state());
-            // What is left is Rerun's, top bar included.
-            let rerun = ui.available_rect_before_wrap();
-            native.panel.top_bar_toggle(ui, frame, rerun);
+                .show(ui, frame, &mut native.bridges, self.link.state());
         }
 
         self.rerun_app.ui(ui, frame);
