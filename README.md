@@ -28,8 +28,9 @@ A custom [Rerun](https://rerun.io) viewer for ROS 2 visualization, built on top 
   machine controls its bridges. Choose one from the dropdown to pause, resume or rotate it, choose which topics it
   streams, and see where its output goes, its rate caps and how it joined the graph. Bridges
   heard of only through the relay are listed in the dropdown but cannot be chosen. The Rewire
-  glyph at the top-left shows and hides the panel, which folds to a slim rail when closed; a dot
-  in its title bar shows whether the viewer is connected to the relay.
+  glyph at the top-left shows and hides the panel. Closed, it hides entirely on macOS and folds
+  to a slim rail with the bridge's controls elsewhere. A dot in its title bar shows whether the
+  viewer is connected to the relay.
 - **Bridge log** (desktop) — the focused bridge's log, streamed from it
 - **Self-healing connection** — dials a relay (or any Rerun gRPC endpoint) and auto-reconnects with
   backoff; start order does not matter

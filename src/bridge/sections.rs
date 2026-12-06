@@ -58,33 +58,47 @@ impl<'a> Sections<'a> {
     /// The bridge's controls: Pause or Resume, whichever applies, and New
     /// recording. Disabled, with why, when the bridge cannot be controlled.
     pub fn controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+            self.signals(ui, false);
+        });
         let state = self.state;
-        let paused = state.run_state() == Some(pb::RunState::Paused);
-        let toggle = if paused {
+        if state.run_state() == Some(pb::RunState::Paused) && state.controllable() {
+            ui.add_space(6.0);
+            ui.warning_label("Paused: messages are dropped before the output. Rates still show.");
+        }
+    }
+
+    /// A button for each signal that applies, in the layout it is called in.
+    fn signals(&mut self, ui: &mut egui::Ui, icons_only: bool) {
+        let state = self.state;
+        let toggle = if state.run_state() == Some(pb::RunState::Paused) {
             Signal::Resume
         } else {
             Signal::Pause
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-            for signal in [toggle, Signal::NewRecording] {
-                let refusal = signal.refusal(state);
-                let response = ui.add_enabled(refusal.is_none(), signal.button());
-                let response = match refusal {
-                    Some(reason) => {
-                        response.on_disabled_hover_text(format!("{} {reason}", self.key))
-                    }
-                    None => response.on_hover_text(signal.hover()),
-                };
-                if response.clicked() {
-                    self.actions.push(Action::Send(signal));
-                }
+        for signal in [toggle, Signal::NewRecording] {
+            let refusal = signal.refusal(state);
+            let response = ui.add_enabled(refusal.is_none(), signal.button(icons_only));
+            let response = match refusal {
+                Some(reason) => response.on_disabled_hover_text(format!("{} {reason}", self.key)),
+                None => response.on_hover_text(signal.hover()),
+            };
+            if response.clicked() {
+                self.actions.push(Action::Send(signal));
             }
-        });
-        if paused && state.controllable() {
-            ui.add_space(6.0);
-            ui.warning_label("Paused: messages are dropped before the output. Rates still show.");
         }
+    }
+
+    /// The closed panel's share of the bridge: how it stands, as a dot, and
+    /// its controls as icons, laid out down the rail.
+    pub fn rail(&mut self, ui: &mut egui::Ui) {
+        let (word, color) = self.state.standing(ui);
+        let side = ui.text_style_height(&egui::TextStyle::Body);
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::hover());
+        format::dot(ui, rect, color);
+        response.on_hover_text(format!("{}: {word}", self.key));
+        self.signals(ui, true);
     }
 
     /// Every section, in order.
@@ -428,13 +442,19 @@ fn connection(ui: &mut egui::Ui, snapshot: &pb::BridgeSnapshot) {
 impl Signal {
     /// The button this signal is drawn as: Rerun's small panel button,
     /// primary for the one that undoes a pause and secondary otherwise.
-    fn button(self) -> egui::Button<'static> {
+    /// On the rail it is the icon alone, named for a screen reader.
+    fn button(self, icon_only: bool) -> egui::Button<'static> {
         let icon = match self {
             Self::Pause => &icons::PAUSE,
             Self::Resume => &icons::PLAY,
             Self::NewRecording => &icons::RECORDING,
         };
-        let button = egui::Button::new((icon.as_image(), self.label())).size_small();
+        let button = if icon_only {
+            egui::Button::icon(*icon, self.label())
+        } else {
+            egui::Button::new((icon.as_image(), self.label()))
+        }
+        .size_small();
         if self == Self::Resume {
             button.primary()
         } else {
