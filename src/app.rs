@@ -1,22 +1,15 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
-#[cfg(target_arch = "wasm32")]
-use web_time::Instant;
-
-#[cfg(target_arch = "wasm32")]
-use crate::connection::ConnectionState;
-use crate::ui::StatusBar;
 
 /// How long a started recording is waited for before following it gives up:
 /// the bridge may be streaming somewhere other than this viewer.
 #[cfg(not(target_arch = "wasm32"))]
 const FOLLOW_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Top-level eframe application that wraps [`re_viewer::App`] with a Rewire status bar and,
-/// natively, the Bridges panel.
+/// Top-level eframe application that wraps [`re_viewer::App`] with, natively, the Bridges
+/// panel.
 pub struct RewireApp {
     rerun_app: re_viewer::App,
-    start_time: Instant,
     #[cfg(not(target_arch = "wasm32"))]
     link: crate::connection::RelayLink,
     #[cfg(not(target_arch = "wasm32"))]
@@ -47,7 +40,6 @@ impl RewireApp {
     ) -> Self {
         Self {
             rerun_app,
-            start_time: Instant::now(),
             link,
             native: Native {
                 bridges,
@@ -61,10 +53,7 @@ impl RewireApp {
     /// Creates a new WASM viewer (no relay link).
     #[cfg(target_arch = "wasm32")]
     pub fn new(rerun_app: re_viewer::App) -> Self {
-        Self {
-            rerun_app,
-            start_time: Instant::now(),
-        }
+        Self { rerun_app }
     }
 
     /// Bring the bridges up to date, and switch to a recording a bridge started from here
@@ -127,30 +116,16 @@ impl eframe::App for RewireApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let db = self.rerun_app.recording_db();
-
         #[cfg(not(target_arch = "wasm32"))]
-        let (state, fleet) = (self.link.state(), self.link.fleet());
-        #[cfg(target_arch = "wasm32")]
-        let (state, fleet) = (ConnectionState::Connecting, None);
-
-        let status = StatusBar::new(db, state, fleet, self.start_time.elapsed());
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let mut toggles = crate::ui::PanelToggles {
-            bridges: Some(&mut self.native.panel.open),
-        };
-        #[cfg(target_arch = "wasm32")]
-        let mut toggles = crate::ui::PanelToggles { bridges: None };
-
-        egui::Panel::bottom("rewire_status_bar")
-            .exact_size(24.0)
-            .show(ui, |ui| {
-                status.render(ui, &mut toggles);
-            });
-
-        #[cfg(not(target_arch = "wasm32"))]
-        self.native.panel.show(ui, &mut self.native.bridges);
+        {
+            let native = &mut self.native;
+            native
+                .panel
+                .show(ui, &mut native.bridges, self.link.state());
+            // What is left is Rerun's, top bar included.
+            let rerun = ui.available_rect_before_wrap();
+            native.panel.top_bar_toggle(ui, frame, rerun);
+        }
 
         self.rerun_app.ui(ui, frame);
     }

@@ -1,7 +1,7 @@
 //! A custom [Rerun](https://rerun.io) viewer for ROS 2 visualization, built on Rerun v0.45.
 //!
 //! Rewire Viewer extends the Rerun native viewer with ROS 2-specific panels (Topics, Nodes,
-//! Diagnostics), a status bar showing relay connectivity, and, natively, a Bridges panel that
+//! Diagnostics) and, natively, a Bridges panel that
 //! attaches to the bridges running on this machine and controls them: which topics they stream,
 //! pausing and resuming their output, and rotating their recording. It is a pure client: it
 //! dials a relay (`rewire serve`) or any Rerun gRPC endpoint for data and auto-reconnects with
@@ -9,7 +9,7 @@
 //!
 //! Supports both native (desktop) and WebAssembly builds.
 
-/// Wrapper around [`re_viewer::App`] that adds the Rewire status bar and Bridges panel.
+/// Wrapper around [`re_viewer::App`] that adds the Bridges panel.
 pub mod app;
 /// Choosing the bridges on this machine and driving them.
 #[cfg(not(target_arch = "wasm32"))]
