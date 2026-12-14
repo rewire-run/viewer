@@ -1,4 +1,4 @@
-//! A custom [Rerun](https://rerun.io) viewer for ROS 2 visualization, built on Rerun v0.45.
+//! A custom [Rerun](https://rerun.io) viewer for ROS 2 visualization, built on Rerun v0.46.
 //!
 //! Rewire Viewer extends the Rerun native viewer with ROS 2-specific panels (Topics, Nodes,
 //! Diagnostics) and, natively, a Bridges panel that

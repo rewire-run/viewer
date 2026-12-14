@@ -12,7 +12,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 
 use re_grpc_server::{
-    shutdown, LoopbackServices, MessageProxyHandle, ServerListener, ServerOptions,
+    shutdown, IfPortInUse, LoopbackServices, MessageProxyHandle, ServerListener, ServerOptions,
 };
 use re_log_channel::LogReceiver;
 
@@ -46,8 +46,10 @@ pub fn spawn() -> io::Result<(MessageProxyHandle, LogReceiver)> {
 }
 
 fn bind() -> io::Result<ServerListener> {
-    ServerListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)))
-        .or_else(|_| ServerListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))))
+    ServerListener::bind(
+        SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)),
+        IfPortInUse::UseFreePort,
+    )
 }
 
 #[cfg(test)]
