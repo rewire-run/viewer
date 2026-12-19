@@ -23,31 +23,31 @@ native = ["rewire-extras/grpc"]
 arrow = "58"
 egui = "0.38"
 egui_extras = "0.38"
-re_build_info = "0.46"
-re_chunk_store = "0.46"
-re_entity_db = "0.46"
+re_build_info = "0.47"
+re_chunk_store = "0.47"
+re_entity_db = "0.47"
 # re_viewer takes re_importer with default-features = false and exposes no way to
 # turn the formats back on; depending on it directly unifies them back in.
-re_importer = { version = "0.46", features = ["all"] }
-re_log = "0.46"
-re_log_types = "0.46"
-re_sdk_types = "0.46"
-re_ui = "0.46"
-re_viewer = { version = "0.46", default-features = false, features = ["audio", "map_view"] }
-re_viewer_context = "0.46"
-rewire-extras = { git = "https://github.com/rewire-run/extras", tag = "v0.20.0", default-features = false }
+re_importer = { version = "0.47", features = ["all"] }
+re_log = "0.47"
+re_log_types = "0.47"
+re_sdk_types = "0.47"
+re_ui = "0.47"
+re_viewer = { version = "0.47", default-features = false, features = ["audio", "map_view"] }
+re_viewer_context = "0.47"
+rewire-extras = { git = "https://github.com/rewire-run/extras", tag = "v0.21.0", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clap = { version = "4", features = ["derive"] }
 eframe = "0.38"
 mimalloc = "0.1"
-re_async = "0.46"
-re_crash_handler = "0.46"
-re_grpc_client = "0.46"
-re_grpc_server = "0.46"
-re_log_channel = "0.46"
-re_memory = "0.46"
-re_uri = "0.46"
+re_async = "0.47"
+re_crash_handler = "0.47"
+re_relay_client = "0.47"
+re_relay_server = "0.47"
+re_log_channel = "0.47"
+re_memory = "0.47"
+re_uri = "0.47"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
