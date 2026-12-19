@@ -29,7 +29,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     re_log::setup_logging();
     re_crash_handler::install_crash_handlers(rewire_viewer::build_info());
 
-    let uri: re_uri::ProxyUri = RelayLink::normalize(&cli.connect).parse()?;
+    let uri: re_uri::RelayUri = RelayLink::normalize(&cli.connect).parse()?;
     re_log::info!("Connecting to {uri}");
     let (link, rx) = RelayLink::open(uri);
     let (_control, control_rx) = control::spawn()?;
