@@ -1,6 +1,6 @@
 //! Self-healing client connection to a relay or any Rerun `MessageProxyService` host.
 //!
-//! Rerun's `re_grpc_client::read::stream` is one-shot: its receiver dies on the first
+//! Rerun's `re_relay_client::read::stream` is one-shot: its receiver dies on the first
 //! error or close and never redials. [`RelayLink`] hands the viewer one stable receiver
 //! and feeds it from a pump that redials with backoff, exposing a [`ConnectionState`]
 //! for the Bridges panel.
@@ -59,7 +59,8 @@ impl RelayLink {
     pub fn normalize(url: &str) -> String {
         let url = url.replace("localhost", "127.0.0.1");
         if url.contains("://") {
-            if url.contains("/proxy") {
+            // 0.47 prints `/relay`; `/proxy` is the form older viewers also open.
+            if url.contains("/proxy") || url.contains("/relay") {
                 url
             } else {
                 format!("{url}/proxy")
@@ -73,8 +74,8 @@ impl RelayLink {
     ///
     /// Must be called from within a tokio runtime; the pump is spawned on it.
     #[must_use]
-    pub fn open(uri: re_uri::ProxyUri) -> (Self, LogReceiver) {
-        let (tx, rx) = re_log_channel::log_channel(LogSource::MessageProxy(uri.clone()));
+    pub fn open(uri: re_uri::RelayUri) -> (Self, LogReceiver) {
+        let (tx, rx) = re_log_channel::log_channel(LogSource::MessageRelay(uri.clone()));
         let state = Arc::new(Mutex::new(ConnectionState::Connecting));
         let fleet = Arc::new(Mutex::new(None));
         tokio::spawn(Self::poll(uri.origin.as_url(), Arc::clone(&fleet)));
@@ -144,11 +145,11 @@ impl RelayLink {
         *fleet = value;
     }
 
-    async fn run(uri: re_uri::ProxyUri, tx: LogSender, state: Arc<Mutex<ConnectionState>>) {
+    async fn run(uri: re_uri::RelayUri, tx: LogSender, state: Arc<Mutex<ConnectionState>>) {
         let mut backoff = BACKOFF_MIN;
         let runtime = re_async::AsyncRuntimeHandle::new_native(tokio::runtime::Handle::current());
         loop {
-            let inner = re_grpc_client::read::stream(&runtime, uri.clone());
+            let inner = re_relay_client::read::stream(&runtime, uri.clone());
             let session_tx = tx.clone();
             let session_state = Arc::clone(&state);
             let outcome = tokio::task::spawn_blocking(move || {
@@ -222,7 +223,7 @@ mod tests {
 
     fn channel() -> (LogSender, LogReceiver) {
         let uri = "rerun+http://127.0.0.1:9876/proxy".parse().unwrap();
-        re_log_channel::log_channel(LogSource::MessageProxy(uri))
+        re_log_channel::log_channel(LogSource::MessageRelay(uri))
     }
 
     fn message() -> DataSourceMessage {
@@ -247,6 +248,10 @@ mod tests {
         assert_eq!(
             RelayLink::normalize("rerun+http://10.0.0.5:9876/proxy"),
             "rerun+http://10.0.0.5:9876/proxy"
+        );
+        assert_eq!(
+            RelayLink::normalize("rerun+http://10.0.0.5:9876/relay"),
+            "rerun+http://10.0.0.5:9876/relay"
         );
     }
 

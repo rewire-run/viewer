@@ -1,8 +1,8 @@
 //! Loopback host for Rerun's `ViewerControlService`.
 //!
-//! The Rerun MCP server (`rerun viewer-mcp`) drives a viewer through the
+//! The Rerun MCP server (`rerun mcp`) drives a viewer through the
 //! `ViewerControlService` gRPC endpoint. Stock Rerun hosts it next to its message
-//! proxy; rewire-viewer is a pure relay client and hosts nothing, so this module
+//! relay; rewire-viewer is a pure relay client and hosts nothing, so this module
 //! spawns the service on a loopback-only endpoint instead. Control commands arrive
 //! as UI-command entries on the returned receiver, which the app drains like any
 //! other data source. The message proxy that comes with the spawn helper is an
@@ -11,10 +11,10 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 
-use re_grpc_server::{
-    shutdown, IfPortInUse, LoopbackServices, MessageProxyHandle, ServerListener, ServerOptions,
-};
 use re_log_channel::LogReceiver;
+use re_relay_server::{
+    shutdown, IfPortInUse, LoopbackServices, MessageRelayHandle, ServerListener, ServerOptions,
+};
 
 /// Default port for the viewer-control endpoint.
 ///
@@ -32,14 +32,18 @@ pub const DEFAULT_PORT: u16 = 9878;
 /// # Errors
 ///
 /// Fails when no loopback port can be bound at all.
-pub fn spawn() -> io::Result<(MessageProxyHandle, LogReceiver)> {
+pub fn spawn() -> io::Result<(MessageRelayHandle, LogReceiver)> {
     let listener = bind()?;
     let addr = listener.local_addr();
-    let (rx, proxy) = re_grpc_server::spawn_with_recv_and_services(
+    let (tx, rx) = re_log_channel::log_channel(listener.log_source());
+    let mut services = LoopbackServices::default();
+    services.add_service(re_viewer::ViewerControlHandler::grpc_service(tx.clone()));
+    let proxy = re_relay_server::spawn_with_services(
         listener,
         ServerOptions::default(),
         shutdown::never(),
-        LoopbackServices::default(),
+        services,
+        tx,
     );
     re_log::info!("Viewer control listening on http://{addr} (loopback only)");
     Ok((proxy, rx))
