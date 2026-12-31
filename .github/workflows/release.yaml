@@ -99,6 +99,7 @@ jobs:
         with:
           name: rewire-viewer-${{ matrix.target }}
           path: ${{ env.ARCHIVE }}
+          retention-days: 1
 
   build-wasm:
     name: build-wasm
@@ -126,6 +127,7 @@ jobs:
             web/index.html
             web/rewire_viewer.js
             web/rewire_viewer_bg.wasm
+          retention-days: 1
 
   release:
     name: github-release
